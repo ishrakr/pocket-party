@@ -24,6 +24,13 @@ A **100% web-based motion-controlled party tennis game** built for **Google Cast
   - **1v1 Singles** (1 Player vs CPU, or 2 Phones head-to-head)
   - **2v2 Doubles** (Co-op 2 Phones vs 2 CPUs, 3 Phones + 1 CPU, or full 4-Phone party match!)
   - Selectable Match Formats (**1 Game (Quick Match)**, **Best of 3**, **Best of 5**) and CPU skill tiers (**Rookie**, **Pro**, **Champion**).
+  - CPU players use original names (Juno, Bram, Odie, Wren) with an optional rank suffix such as `Juno (Champ)`.
+- **Party Bowling** (shared, turn-based)
+  - One lane and one TV view for everybody: 1–4 bowlers take turns in seat order, with a CPU rival filling in when fewer than two phones are playing.
+  - Pick **3, 5 or 10 frames**. Strikes, spares and the final-frame bonus rolls are scored the real way.
+  - **Aim guide**: the dotted line on the lane shows exactly where your ball will go. It starts **straight at the pocket**; slide the lane position, then choose **Hook left / Straight / Hook right**. A hook skids straight through the oil and curves in the dry back half of the lane, so start wide and let it come back. The guide uses the same physics as the server, so it matches the real shot.
+  - **Locked lineup**: once a match starts, the bowling order is fixed. If a phone drops, a CPU bowls that seat until the end of the match, and the same phone (or the next one to join) takes the seat back as soon as it reconnects. **Rematch** and **Back to lobby** rebuild the lineup from whoever is connected.
+- **Live singles stays singles**: a third phone that tries to join a running singles tennis match, or a bowling match with no free seat, is told to wait for the next game instead of silently becoming a spectator or switching the match to doubles.
 - **Zero External Runtime Dependencies**: Runs natively on Node.js 20+ with a built-in RFC 6455 WebSocket server, pure-JS ISO 18004 QR generator, synthesized Web Audio API sound effects, and automatic self-signed LAN HTTPS cert generation.
 
 ---
@@ -90,6 +97,29 @@ docker run -p 3000:3000 -e PUBLIC_URL=https://your-domain.example pocket-party
 
 ---
 
+## 📺 Screens, split screen and player views
+
+- **Auto split-screen tennis**: `/tv?room=CODE` shows one view per player automatically (two views for singles, four for doubles). The layout button on the TV bar toggles between split and one shared view. Bowling always uses one shared lane view.
+- **Pin a TV to one player**: add `&pov=` with a **one-based** player number: `/tv?room=CODE&pov=2` shows Player 2's screen (`pov=1` is Player 1, up to `pov=4`). Use it to give each person their own screen, for example one browser tab or Cast device per player. Player numbers match the seat order on the lobby screen (seat 1 = `pov=1`). An out-of-range value falls back to the automatic layout.
+- **Phone live view**: while you play, the phone's racket pad can show a live mini view of your player. Turn it off under **Settings → Show live view on the pad** if your phone is slow or you only want the TV.
+- **Avatars**: on the join screen, dress your character (colour, skin, hair, hair style) or tap the dice for a random look. Your avatar follows you across games and seat swaps and shows on the TV lineup, the court, the lane and the results card. CPU players keep their default look.
+
+---
+
+## 🧑‍🤝‍🧑 Two-player demo on one computer
+
+Open `http://localhost:3000/demo` (**Open split-screen demo** on the home page) to play both phones on one keyboard. The page shows the TV in the middle and a phone for each player:
+
+| | Player 1 | Player 2 |
+|---|---|---|
+| Aim and spin | `W` `A` `S` `D` | Arrow keys |
+| Swing, toss or bowl | `Space` | `Enter` |
+| Power shot | Left `Shift` | Right `Shift` |
+
+Keys work anywhere on the page, even if a phone frame has focus. Click a phone to type that player's name. In bowling, `A`/`D` (or `←`/`→`) slide your lane position on your turn, and the on-phone buttons choose the hook.
+
+---
+
 ## 🎮 Controls Reference
 
 | Action | Phone Motion Controller (IMU) | Touch Swipe Pad | Desktop Keyboard |
@@ -100,6 +130,9 @@ docker run -p 3000:3000 -e PUBLIC_URL=https://your-domain.example pocket-party
 | **Topspin / Slice** | Roll wrist forward / under | Swipe up-forward / down-across (or tap modifier) | `Space` / `S + Space` |
 | **High Lob** | Upward scoop swing | Long swipe straight up (or tap Lob) | `W + Space` |
 | **Overhead Smash** | Fast downward chop on high ball | Fast downward swipe | `Shift + Space` |
+| **Bowl** | Swing forward | Tap, or swipe up to throw with power | `Space` / `Enter` (`Shift` for a harder throw) |
+| **Move on the lane** | Lane slider or `‹ ›` buttons | Lane slider or `‹ ›` buttons | `A` / `D` or `←` / `→` |
+| **Hook** | Hook left / Straight / Hook right buttons | Same | Phone buttons |
 
 ---
 

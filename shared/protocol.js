@@ -8,13 +8,13 @@ export const GAMES = {
     id: 'tennis',
     name: 'Motion Tennis',
     icon: '🎾',
-    tagline: '1v1 Singles & 2v2 Doubles with topspin, slice, lobs & rocket serves'
+    tagline: 'Singles or doubles, split screen for every player'
   },
   BOWLING: {
     id: 'bowling',
     name: 'Party Bowling',
     icon: '🎳',
-    tagline: '1–4 player pass-and-bowl alley with wrist hook spin & 10-pin physics'
+    tagline: 'Take turns, 1 to 4 bowlers'
   }
 };
 
@@ -38,6 +38,61 @@ export const BOWLING_LANE = {
   PIN_HEIGHT: 0.38,
   BALL_RADIUS: 0.109
 };
+
+// Hook model shared by the server physics and any client-side aim guide.
+// Sideways acceleration scales with forward speed squared, so the curve a ball
+// draws over the lane depends on its spin but not on how hard it was thrown.
+export const BOWLING_HOOK = {
+  CURVE: 0.009,
+  OIL_WEIGHT: 0.12,
+  DRY_START: 0.35,
+  DRY_END: 0.75,
+  // The lane is ~1m wide and 18m long: 0.045 rad already drifts ~0.8m by the pins
+  MAX_ANGLE: 0.045,
+  SWIPE_ANGLE: 0.02,
+  MAX_LAUNCH_ANGLE: 0.06,
+  PREVIEW_SPEED: 9
+};
+
+export function bowlingHookAccel(z, vz, spin) {
+  if (!spin) return 0;
+  const progress = clamp(-z / BOWLING_LANE.LENGTH, 0, 1);
+  const t = clamp((progress - BOWLING_HOOK.DRY_START) / (BOWLING_HOOK.DRY_END - BOWLING_HOOK.DRY_START), 0, 1);
+  const dry = t * t * (3 - 2 * t);
+  const weight = BOWLING_HOOK.OIL_WEIGHT + (1 - BOWLING_HOOK.OIL_WEIGHT) * dry;
+  return spin * BOWLING_HOOK.CURVE * weight * vz * vz;
+}
+
+// Predicted ball path for the aim guide: [[x, z], ...] from the foul line to the pins.
+export function predictBowlingPath(laneX, angle, spin, speed = BOWLING_HOOK.PREVIEW_SPEED) {
+  const dt = 0.025;
+  const edge = BOWLING_LANE.HALF_WIDTH;
+  const points = [[laneX, 0.05]];
+  let x = laneX;
+  let z = 0.05;
+  let vx = Math.sin(angle) * speed;
+  let vz = -Math.cos(angle) * speed;
+  let gutter = false;
+  for (let i = 1; i <= 400; i++) {
+    vx += bowlingHookAccel(z, vz, spin) * dt;
+    const drag = Math.exp(-0.028 * dt);
+    vx *= drag;
+    vz *= drag;
+    x += vx * dt;
+    z += vz * dt;
+    if (Math.abs(x) > edge) {
+      gutter = true;
+      points.push([Math.sign(x) * edge, z]);
+      break;
+    }
+    if (z <= BOWLING_LANE.HEADPIN_Z) {
+      points.push([x, BOWLING_LANE.HEADPIN_Z]);
+      break;
+    }
+    if (i % 4 === 0) points.push([x, z]);
+  }
+  return { points, endX: points[points.length - 1][0], gutter };
+}
 
 export const BOWLING_PHASE = {
   LOBBY: 'lobby',
@@ -95,16 +150,85 @@ export const TEAMS = {
   RED: 1   // Far side (-Z)
 };
 
+// Mii-style avatar palettes. A player's favorite color dresses their character;
+// the seat color (Wii pointer colors) marks their screen, cursor and name tag.
+export const MII_COLORS = [
+  '#E0262B', '#F27A1A', '#F7D417', '#7DCB2F', '#139A3E', '#1F4FB4',
+  '#3CAADF', '#F25C9C', '#7A3FB0', '#7A4A26', '#F2F2F2', '#2B2B2B'
+];
+export const SKIN_TONES = ['#FFE3C8', '#F8CDA2', '#E8AE7E', '#C88452', '#94593A', '#5E3824'];
+export const HAIR_COLORS = ['#2B1B10', '#5A3A1E', '#A0632E', '#E2B04A', '#8C8C8C', '#C2412C'];
+export const HAIR_STYLES = 4;
+export const SEAT_COLORS = ['#34BEED', '#F0503C', '#5CC24A', '#F5A623'];
+
 export const SEAT_DEFS = [
   // Seat 0: Blue Back (Near Baseline)
-  { seat: 0, team: TEAMS.BLUE, role: 'back', defaultName: 'Player 1', color: '#2563eb', accent: '#60a5fa', visor: '#ffffff' },
+  { seat: 0, team: TEAMS.BLUE, role: 'back', defaultName: 'Player 1', color: '#3CAADF', skin: SKIN_TONES[1], hair: HAIR_COLORS[0], hairStyle: 0 },
   // Seat 1: Red Back (Far Baseline)
-  { seat: 1, team: TEAMS.RED, role: 'back', defaultName: 'Player 2', color: '#dc2626', accent: '#f87171', visor: '#fef08a' },
+  { seat: 1, team: TEAMS.RED, role: 'back', defaultName: 'Player 2', color: '#E0262B', skin: SKIN_TONES[2], hair: HAIR_COLORS[1], hairStyle: 2 },
   // Seat 2: Blue Front (Near Net in Doubles)
-  { seat: 2, team: TEAMS.BLUE, role: 'front', defaultName: 'Player 3', color: '#0891b2', accent: '#22d3ee', visor: '#ffffff' },
+  { seat: 2, team: TEAMS.BLUE, role: 'front', defaultName: 'Player 3', color: '#7DCB2F', skin: SKIN_TONES[3], hair: HAIR_COLORS[3], hairStyle: 1 },
   // Seat 3: Red Front (Far Net in Doubles)
-  { seat: 3, team: TEAMS.RED, role: 'front', defaultName: 'Player 4', color: '#ea580c', accent: '#fb923c', visor: '#fef08a' }
+  { seat: 3, team: TEAMS.RED, role: 'front', defaultName: 'Player 4', color: '#F27A1A', skin: SKIN_TONES[0], hair: HAIR_COLORS[2], hairStyle: 3 }
 ];
+
+export const CPU_NAMES = ['Juno', 'Bram', 'Odie', 'Wren'];
+const CPU_RANK = { rookie: 'Rookie', pro: '', champion: 'Champ' };
+
+export function cpuName(seat, difficulty) {
+  const rank = CPU_RANK[difficulty] ?? '';
+  return rank ? `${CPU_NAMES[seat]} (${rank})` : CPU_NAMES[seat];
+}
+
+// Applies a seat assignment to an engine player record (shared by every game engine).
+export function applySeatPlayer(p, { isHuman, clientId, name, handedness, ...avatar } = {}) {
+  const def = SEAT_DEFS[p.seat];
+  p.isHuman = Boolean(isHuman);
+  p.clientId = clientId || null;
+  if (!p.isHuman) {
+    p.color = def.color;
+    p.skin = def.skin;
+    p.hair = def.hair;
+    p.hairStyle = def.hairStyle;
+    return;
+  }
+  const cleanName = sanitizeName(name);
+  if (cleanName) p.name = cleanName;
+  if (handedness === 'left' || handedness === 'right') p.handedness = handedness;
+  Object.assign(p, sanitizeAvatar(avatar));
+}
+
+// Player-supplied display name: strings only, no control characters, max 14 chars.
+export function sanitizeName(name) {
+  if (typeof name !== 'string') return '';
+  return name.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 14);
+}
+
+// Finite number from a client message (number or numeric string), else the fallback.
+export function finiteNumber(value, fallback = 0) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
+export function avatarOf(p) {
+  return { color: p.color, skin: p.skin, hair: p.hair, hairStyle: p.hairStyle };
+}
+
+// Validates an avatar update from a client; returns only the fields that are valid.
+export function sanitizeAvatar({ color, skin, hair, hairStyle } = {}) {
+  const out = {};
+  const hex = (v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+  if (hex(color)) out.color = color;
+  if (hex(skin)) out.skin = skin;
+  if (hex(hair)) out.hair = hair;
+  const style = Number(hairStyle);
+  if (Number.isInteger(style) && style >= 0 && style < HAIR_STYLES) out.hairStyle = style;
+  return out;
+}
 
 export const PHASE = {
   LOBBY: 'lobby',

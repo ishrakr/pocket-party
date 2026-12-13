@@ -4,10 +4,18 @@ import {
   BOWLING_LANE,
   BOWLING_PHASE,
   CPU_DIFFICULTIES,
+  BOWLING_HOOK,
   GAMES,
   SEAT_DEFS,
-  clamp
+  clamp,
+  applySeatPlayer,
+  cpuName,
+  finiteNumber,
+  bowlingHookAccel,
+  predictBowlingPath
 } from '../shared/protocol.js';
+
+const isSeat = (seat) => Number.isInteger(seat) && seat >= 0 && seat < SEAT_DEFS.length;
 
 const AI_BOWL_PROFILES = {
   [CPU_DIFFICULTIES.ROOKIE]: {
@@ -177,7 +185,7 @@ export class BowlingEngine {
     this.turnIdx = 0;
     this.currentRoll = 1; // 1, 2, or 3
     this.frameRolls = [];
-    this.turnOrder = [0, 1];
+    this.turnOrder = [0, 1]; // Roster locked at startMatch; read-only until the next rematch / lobby
     this.winnerSeat = -1;
     this.winnerSeats = [];
     this.lastCallout = null;
@@ -246,8 +254,9 @@ export class BowlingEngine {
       role: def.role,
       name: def.defaultName,
       color: def.color,
-      accent: def.accent,
-      visor: def.visor,
+      skin: def.skin,
+      hair: def.hair,
+      hairStyle: def.hairStyle,
       isHuman: false,
       clientId: null,
       handedness: 'right',
@@ -277,7 +286,19 @@ export class BowlingEngine {
     this._rollKnockCount = 0;
   }
 
-  setConfig({ format, difficulty }) {
+  // A match in progress owns its roster: seats joining or leaving must not reshuffle turns.
+  _isLive() {
+    return this.phase !== BOWLING_PHASE.LOBBY && this.phase !== BOWLING_PHASE.MATCH_OVER;
+  }
+
+  // Whether a human may take this seat right now (live matches only accept their own seats back).
+  canSeat(seat) {
+    if (!isSeat(seat)) return false;
+    return !this._isLive() || this.turnOrder.includes(seat);
+  }
+
+  setConfig({ format, difficulty } = {}) {
+    if (this._isLive()) return;
     if (format && Object.values(BOWLING_FORMATS).some((f) => f.id === format)) {
       this.format = format;
     }
@@ -290,34 +311,38 @@ export class BowlingEngine {
     }
   }
 
-  setSeatPlayer(seat, { isHuman, clientId, name, handedness, color }) {
+  setSeatPlayer(seat, info) {
+    if (!isSeat(seat)) return;
     const p = this.players[seat];
-    if (!p) return;
-    p.isHuman = Boolean(isHuman);
-    p.clientId = clientId || null;
-    if (name) p.name = String(name).slice(0, 14);
-    if (handedness === 'left' || handedness === 'right') p.handedness = handedness;
-    if (color) p.color = color;
+    const wasHuman = p.isHuman;
+    applySeatPlayer(p, info && typeof info === 'object' ? info : {});
     this._syncActivePlayers();
+    // A bowler who drops mid-turn hands the ball to the CPU after a short beat
+    if (wasHuman && !p.isHuman && this.phase === BOWLING_PHASE.AIMING && seat === this._activeSeat()) {
+      this._aiThinkTimer = AI_BOWL_PROFILES[this.difficulty].thinkTime;
+    }
   }
 
   _syncActivePlayers() {
-    const humanSeats = this.players.filter((p) => p.isHuman).map((p) => p.seat);
-    const activeSet = new Set(humanSeats);
+    // A live match keeps its roster fixed: a dropped bowler is simply played by
+    // the CPU, and a returning human takes the same seat back.
+    if (this.phase === BOWLING_PHASE.LOBBY) this._rebuildRoster();
+    const roster = new Set(this.turnOrder);
+    for (const p of this.players) {
+      // On the results screen a newcomer is shown as ready for the rematch
+      p.active = roster.has(p.seat) || (this.phase === BOWLING_PHASE.MATCH_OVER && p.isHuman);
+      if (!p.isHuman) p.name = cpuName(p.seat, this.difficulty);
+    }
+  }
+
+  _rebuildRoster() {
+    const activeSet = new Set(this.players.filter((p) => p.isHuman).map((p) => p.seat));
     // Guarantee at least 2 bowlers (add CPU rival when 0 or 1 human)
     for (const fallbackSeat of [0, 1]) {
       if (activeSet.size >= 2) break;
       activeSet.add(fallbackSeat);
     }
-
     this.turnOrder = [...activeSet].sort((a, b) => a - b);
-    for (const p of this.players) {
-      p.active = activeSet.has(p.seat);
-      if (!p.isHuman) {
-        const diffLabel = this.difficulty === CPU_DIFFICULTIES.CHAMPION ? 'PRO+' : 'CPU';
-        p.name = `${diffLabel} ${p.seat + 1}`;
-      }
-    }
   }
 
   _setupLobbyPositions() {
@@ -332,6 +357,7 @@ export class BowlingEngine {
   }
 
   startMatch() {
+    this._rebuildRoster();
     this._syncActivePlayers();
     this._resetTransientState();
     this.currentFrame = 0;
@@ -355,6 +381,7 @@ export class BowlingEngine {
     this.winnerSeat = -1;
     this.winnerSeats = [];
     this._resetTransientState();
+    this._rebuildRoster();
     this._setupLobbyPositions();
   }
 
@@ -382,9 +409,10 @@ export class BowlingEngine {
 
     const seat = this._activeSeat();
     const bowler = this.players[seat];
+    // Default shot is a straight ball at the pocket: the aim guide and the throw agree
     this.aimX = bowler?.handedness === 'left' ? -0.08 : 0.08;
     this.aimAngle = 0;
-    this.previewSpin = bowler?.handedness === 'left' ? 0.25 : -0.25;
+    this.previewSpin = 0;
 
     this._snapBallToBowler();
     this._aiThinkTimer = AI_BOWL_PROFILES[this.difficulty].thinkTime;
@@ -411,30 +439,31 @@ export class BowlingEngine {
   // --- Player Input Handlers ---
 
   handlePose(seat, pose) {
-    const p = this.players[seat];
-    if (!p || !pose) return;
-    p.pose.pitch = clamp(Number(pose.pitch) || 0, -1.5, 1.5);
-    p.pose.roll = clamp(Number(pose.roll) || 0, -1.5, 1.5);
-    p.pose.yaw = clamp(Number(pose.yaw) || 0, -1.5, 1.5);
+    const p = isSeat(seat) ? this.players[seat] : null;
+    if (!p || !pose || typeof pose !== 'object') return;
+    p.pose.pitch = clamp(finiteNumber(pose.pitch), -1.5, 1.5);
+    p.pose.roll = clamp(finiteNumber(pose.roll), -1.5, 1.5);
+    p.pose.yaw = clamp(finiteNumber(pose.yaw), -1.5, 1.5);
 
     if (this.phase === BOWLING_PHASE.AIMING && seat === this._activeSeat() && p.isHuman) {
-      this.aimAngle = clamp(p.pose.roll * 0.2, -0.22, 0.22);
+      this.aimAngle = clamp(p.pose.roll * 0.03, -BOWLING_HOOK.MAX_ANGLE, BOWLING_HOOK.MAX_ANGLE);
     }
   }
 
   handleMoveNudge(seat, nudgeX) {
     if (this.phase !== BOWLING_PHASE.AIMING || seat !== this._activeSeat()) return;
-    this.aimX = clamp(this.aimX + clamp(Number(nudgeX) || 0, -1, 1) * 0.09, -0.42, 0.42);
+    this.aimX = clamp(this.aimX + clamp(finiteNumber(nudgeX), -1, 1) * 0.09, -0.42, 0.42);
     this._snapBallToBowler();
   }
 
-  handleBowlAim(seat, { laneX, aimAngle, spin } = {}) {
+  handleBowlAim(seat, input) {
     if (this.phase !== BOWLING_PHASE.AIMING || seat !== this._activeSeat()) return false;
+    const { laneX, aimAngle, spin } = input && typeof input === 'object' ? input : {};
     if (typeof laneX === 'number' && Number.isFinite(laneX)) {
       this.aimX = clamp(laneX, -0.42, 0.42);
     }
     if (typeof aimAngle === 'number' && Number.isFinite(aimAngle)) {
-      this.aimAngle = clamp(aimAngle, -0.22, 0.22);
+      this.aimAngle = clamp(aimAngle, -BOWLING_HOOK.MAX_ANGLE, BOWLING_HOOK.MAX_ANGLE);
     }
     if (typeof spin === 'number' && Number.isFinite(spin)) {
       this.previewSpin = clamp(spin, -1, 1);
@@ -443,25 +472,32 @@ export class BowlingEngine {
     return true;
   }
 
-  handleSwing(seat, input = {}) {
+  handleSwing(seat, input) {
+    const safe = input && typeof input === 'object' ? input : {};
     return this.handleBowlThrow(seat, {
-      power: input.power,
-      spin: input.spin,
-      aimOffset: input.aim
+      power: safe.power,
+      spin: safe.spin,
+      aimOffset: safe.aim
     });
   }
 
-  handleBowlThrow(seat, input = {}) {
+  handleBowlThrow(seat, input) {
     if (this.phase !== BOWLING_PHASE.AIMING) return false;
     if (seat !== this._activeSeat()) return false;
 
     const bowler = this.players[seat];
     if (!bowler || !bowler.active) return false;
 
-    const power = clamp(Number(input.power ?? 0.78), 0.3, 1.0);
-    const spin = clamp(Number(input.spin ?? this.previewSpin ?? 0), -1, 1);
-    const aimOffset = clamp(Number(input.aimOffset ?? 0), -1, 1);
-    const launchAngle = clamp(this.aimAngle + aimOffset * 0.14, -0.26, 0.26);
+    const safe = input && typeof input === 'object' ? input : {};
+    const power = clamp(finiteNumber(safe.power, 0.78), 0.3, 1.0);
+    const spin = clamp(finiteNumber(safe.spin, this.previewSpin), -1, 1);
+    const aimOffset = clamp(finiteNumber(safe.aimOffset), -1, 1);
+    // Lane is ~1m wide over 18m: full swipe nudges the launch angle by ~0.37m at the pins
+    const launchAngle = clamp(
+      this.aimAngle + aimOffset * BOWLING_HOOK.SWIPE_ANGLE,
+      -BOWLING_HOOK.MAX_LAUNCH_ANGLE,
+      BOWLING_HOOK.MAX_LAUNCH_ANGLE
+    );
 
     const speed = 6.2 + power * 4.8; // ~14 to 24.6 mph
     this.ball.x = this.aimX;
@@ -574,11 +610,18 @@ export class BowlingEngine {
       ? clamp((bowler.handedness === 'left' ? 0.35 : -0.35) + (Math.random() - 0.5) * prof.spinSpread, -0.7, 0.7)
       : (Math.random() - 0.5) * prof.spinSpread;
 
-    // Compensate starting laneX slightly for backend hook
-    this.aimX = clamp(targetX - spin * 0.22, -0.42, 0.42);
-    this.aimAngle = clamp((targetX - this.aimX) * 0.055, -0.14, 0.14);
-    this.previewSpin = spin;
     const power = prof.powerRange[0] + Math.random() * (prof.powerRange[1] - prof.powerRange[0]);
+    const speed = 6.2 + power * 4.8;
+
+    // Start where the hook will carry the ball onto the target
+    let startX = clamp(targetX, -0.42, 0.42);
+    for (let i = 0; i < 4; i++) {
+      const { endX } = predictBowlingPath(startX, 0, spin, speed);
+      startX = clamp(startX + (targetX - endX), -0.42, 0.42);
+    }
+    this.aimX = startX;
+    this.aimAngle = 0;
+    this.previewSpin = spin;
 
     this.handleBowlThrow(bowler.seat, { power, spin, aimOffset: 0 });
   }
@@ -587,10 +630,8 @@ export class BowlingEngine {
     const b = this.ball;
     if (b.inPlay) {
       if (!b.inGutter) {
-        // Oil-to-dry lane hook: gentle early, sharp snap in dry backend (past 62% of lane)
-        const progress = clamp(-b.z / BOWLING_LANE.LENGTH, 0, 1);
-        const hookZone = progress > 0.60 ? 1.0 : 0.18;
-        b.vx += b.spin * 2.15 * hookZone * dt;
+        // Oil-to-dry lane hook: skids straight early, then curves in the dry backend
+        b.vx += bowlingHookAccel(b.z, b.vz, b.spin) * dt;
       }
 
       // Light lane friction
@@ -890,8 +931,9 @@ export class BowlingEngine {
           role: p.role,
           name: p.name,
           color: p.color,
-          accent: p.accent,
-          visor: p.visor,
+          skin: p.skin,
+          hair: p.hair,
+          hairStyle: p.hairStyle,
           isHuman: p.isHuman,
           active: p.active,
           handedness: p.handedness,

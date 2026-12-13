@@ -1,5 +1,7 @@
 // Landing page: creates rooms, routes players, and shows casting/network setup.
 import { CastBridge } from '/js/cast-bridge.js';
+import { miiSVG } from '/js/mii.js';
+import { MII_COLORS, SKIN_TONES, HAIR_COLORS, HAIR_STYLES } from '/shared/protocol.js';
 
 const btnCastAndPlay = document.getElementById('btn-cast-and-play');
 const btnAirplayAndPlay = document.getElementById('btn-airplay-and-play');
@@ -12,6 +14,7 @@ const tvUrlInline = document.getElementById('tv-url-inline');
 const inputCastAppId = document.getElementById('input-cast-appid');
 const btnSaveAppId = document.getElementById('btn-save-appid');
 const appIdStatus = document.getElementById('appid-status');
+const heroMiis = document.getElementById('hero-miis');
 
 const bridge = new CastBridge();
 
@@ -61,6 +64,26 @@ fetch('/api/config')
   .catch(() => renderCapabilities());
 
 renderCapabilities();
+
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+function renderHeroMiis() {
+  if (!heroMiis) return;
+  const colors = [...MII_COLORS].sort(() => Math.random() - 0.5);
+  const props = ['g-tennis', 'g-bowling', 'g-tennis', 'g-bowling', 'g-tennis'];
+  heroMiis.innerHTML = props.map((prop, i) => {
+    const mii = miiSVG({
+      color: colors[i],
+      skin: pick(SKIN_TONES),
+      hair: pick(HAIR_COLORS),
+      hairStyle: Math.floor(Math.random() * HAIR_STYLES),
+      mood: i === 2 ? 'happy' : pick(['happy', 'neutral'])
+    });
+    return `<div class="hero-mii" style="--i:${i}"><div class="hero-mii-body">${mii}</div><svg class="hero-prop"><use href="/icons.svg#${prop}"/></svg></div>`;
+  }).join('');
+}
+
+renderHeroMiis();
 
 async function createRoomCode() {
   const res = await fetch('/api/rooms', { method: 'POST' });

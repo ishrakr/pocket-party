@@ -1,21 +1,28 @@
-// Phone motion controller runtime + AirPlay live court/alley streamer + Google Cast / Presentation sender
-import { BOWLING_PHASE, GAMES, MSG, PHASE, TEAMS, clamp } from '../../shared/protocol.js';
+// Phone motion controller runtime + live POV pad + AirPlay court/alley streamer + Google Cast / Presentation sender
+import {
+  BOWLING_PHASE, GAMES, HAIR_COLORS, HAIR_STYLES, MII_COLORS, MSG, PHASE, SEAT_COLORS, SKIN_TONES, TEAMS, clamp, sanitizeAvatar
+} from '../../shared/protocol.js';
 import { GameSocket } from '/js/ws-client.js';
 import { PhoneMotionController } from '/js/motion-controller.js';
 import { CastBridge } from '/js/cast-bridge.js';
 import { CourtRenderer } from '/js/court-renderer.js';
 import { BowlingRenderer } from '/js/bowling-renderer.js';
 import { TennisAudio } from '/js/audio.js';
+import { miiSVG } from '/js/mii.js';
 
 const params = new URLSearchParams(window.location.search);
 let roomCode = (params.get('room') || '').toUpperCase().trim();
 const autoCastMode = params.get('cast') || '';
 const autoAirplay = params.get('airplay') === '1';
+// Zero-based seat index (the TV links use the one-based player number instead)
+const urlSeat = /^[0-3]$/.test(params.get('seat') || '') ? Number(params.get('seat')) : undefined;
 
 const $ = (id) => document.getElementById(id);
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 // Header
-const seatBadge = $('seat-badge');
+const seatBadgeAvatar = $('seat-badge-avatar');
+const seatBadgeNum = $('seat-badge-num');
 const seatLabel = $('seat-label');
 const seatRole = $('seat-role');
 const connMeta = $('conn-meta');
@@ -36,14 +43,29 @@ const ctrlPlayView = $('ctrl-play-view');
 const ctrlOverView = $('ctrl-over-view');
 const ctrlOverTitle = $('ctrl-over-title');
 const ctrlOverSub = $('ctrl-over-sub');
+const overAvatar = $('over-avatar');
+const ctrlErrorView = $('ctrl-error-view');
+const errorTitle = $('ctrl-error-title');
+const errorText = $('ctrl-error-text');
+const errorAvatar = $('error-avatar');
+const btnJoinRetry = $('btn-join-retry');
+const confettiEl = $('ctrl-confetti');
 
 // Lobby
 const inputPlayerName = $('input-player-name');
+const avatarPreview = $('avatar-preview');
+const avatarStageBob = $('avatar-stage-bob');
+const btnAvatarRandom = $('btn-avatar-random');
+const pickColor = $('pick-color');
+const pickSkin = $('pick-skin');
+const pickHair = $('pick-hair');
+const pickStyle = $('pick-style');
 const seatPickerGrid = $('seat-picker-grid');
 const ctrlModeRow = $('ctrl-mode-row');
 const ctrlFormatRow = $('ctrl-format-row');
 const ctrlBowlingFormatRow = $('ctrl-bowling-format-row');
 const ctrlLobbyTip = $('ctrl-lobby-tip');
+const startLabel = $('start-label');
 const btnCtrlStart = $('btn-ctrl-start');
 const btnCtrlRematch = $('btn-ctrl-rematch');
 const btnCtrlLobby = $('btn-ctrl-lobby');
@@ -58,12 +80,21 @@ const ctrlGamesBlue = $('ctrl-games-blue');
 const ctrlPtsBlue = $('ctrl-pts-blue');
 const ctrlGamesRed = $('ctrl-games-red');
 const ctrlPtsRed = $('ctrl-pts-red');
+const ctrlTeamBlue = $('ctrl-team-blue');
+const ctrlTeamRed = $('ctrl-team-red');
 const ctrlPrompt = $('ctrl-prompt');
 const racketPad = $('racket-pad');
+const padCanvas = $('pad-canvas');
+const padRing = $('pad-ring');
+const padSparkles = $('pad-sparkles');
+const padCue = $('pad-cue');
+const padPose = $('pad-pose');
 const racketSvg = $('racket-svg');
 const bowlingBallSvg = $('bowling-ball-svg');
 const padHint = $('pad-hint');
 const shotFeedback = $('shot-feedback');
+const shotFeedbackMain = $('shot-feedback-main');
+const shotFeedbackTag = $('shot-feedback-tag');
 const shotModGroup = $('shot-mod-group');
 const bowlingControlsGroup = $('bowling-controls-group');
 const btnBowlLeft = $('btn-bowl-left');
@@ -72,6 +103,7 @@ const btnBowlCenter = $('btn-bowl-center');
 const btnBowlRight = $('btn-bowl-right');
 const swingMeterFill = $('swing-meter-fill');
 const btnTapAction = $('btn-tap-action');
+const aBtnLabel = $('a-btn-label');
 const btnCalibrate = $('btn-calibrate');
 
 // Cast sheet
@@ -80,6 +112,9 @@ const btnCloseCastModal = $('btn-close-cast-modal');
 const castStatusLine = $('cast-status-line');
 const castStatusText = $('cast-status-text');
 const castTvUrl = $('cast-tv-url');
+const ownScreenUrl = $('own-screen-url');
+const btnOwnCopy = $('btn-own-copy');
+const btnOwnOpen = $('btn-own-open');
 const btnCastGoogle = $('btn-cast-google');
 const btnCastAirplay = $('btn-cast-airplay');
 const btnCastWindow = $('btn-cast-window');
@@ -95,17 +130,18 @@ const btnCloseSettings = $('btn-close-settings');
 const inputSensitivity = $('input-sensitivity');
 const sensVal = $('sens-val');
 const chkPhoneSound = $('chk-phone-sound');
+const chkPadView = $('chk-pad-view');
 const btnModalLobby = $('btn-modal-lobby');
 
 const toastEl = $('toast');
 
-const TEAM_CSS = ['var(--blue)', 'var(--red)'];
-const SEAT_CSS = ['var(--blue)', 'var(--red)', '#4fd1e8', '#ff9a4d'];
+const TEAM_CSS = ['var(--seat-1, #34BEED)', 'var(--seat-2, #F0503C)'];
+const seatCss = (seat) => `var(--seat-${seat + 1}, ${SEAT_COLORS[seat]})`;
 
 // State
 let activeGameId = GAMES.TENNIS.id;
 let myClientId = null;
-let mySeat = 0;
+let mySeat = urlSeat ?? 0;
 let hasJoinedOnce = false;
 let myHand = localStorage.getItem('pocketparty_hand') || 'right';
 let myName = localStorage.getItem('pocketparty_name') || '';
@@ -115,13 +151,21 @@ let bowlLaneX = 0.08;
 let currentRoom = null;
 let currentState = null;
 let phoneSoundEnabled = localStorage.getItem('pocketparty_sound') !== 'off';
+let padViewEnabled = localStorage.getItem('pocketparty_padview') !== 'off';
 let airplayRenderer = null;
 let airplayRendererGameId = GAMES.TENNIS.id;
 let airplayCanvas = null;
+let padRenderer = null;
+let padRendererGameId = '';
+let currentView = 'lobby';
+let joined = false;
+let lastTurnKey = '';
 let feedbackTimer = null;
 let toastTimer = null;
+let enterTimer = null;
 
 chkPhoneSound.checked = phoneSoundEnabled;
+chkPadView.checked = padViewEnabled;
 const savedSens = Number(localStorage.getItem('pocketparty_sens'));
 if (savedSens) {
   inputSensitivity.value = String(savedSens);
@@ -137,16 +181,32 @@ function setText(el, text) {
   if (el && el.textContent !== text) el.textContent = text;
 }
 
+function setData(el, key, value) {
+  if (el.dataset[key] !== value) el.dataset[key] = value;
+}
+
+function setVar(el, name, value) {
+  if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+}
+
+// Restarts a CSS animation that is driven by a class
+function restart(el, cls) {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
 function setPrompt(text, tone = '') {
   setText(ctrlPrompt, text);
-  if (ctrlPrompt.dataset.tone !== tone) ctrlPrompt.dataset.tone = tone;
+  setData(ctrlPrompt, 'tone', tone);
 }
 
 function setPressed(selector, predicate) {
   document.querySelectorAll(selector).forEach((b) => {
     const on = predicate(b);
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-pressed', String(on));
+    if (b.classList.contains('active') !== on) b.classList.toggle('active', on);
+    const aria = String(on);
+    if (b.getAttribute('aria-pressed') !== aria) b.setAttribute('aria-pressed', aria);
   });
 }
 
@@ -211,6 +271,187 @@ if (navigator.wakeLock?.request) {
   });
 }
 
+// --- Avatar maker ---
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+
+function randomAvatar() {
+  return {
+    color: pick(MII_COLORS),
+    skin: pick(SKIN_TONES),
+    hair: pick(HAIR_COLORS),
+    hairStyle: Math.floor(Math.random() * HAIR_STYLES)
+  };
+}
+
+function loadAvatar() {
+  try {
+    const saved = sanitizeAvatar(JSON.parse(localStorage.getItem('pocketparty_avatar') || '{}'));
+    if (saved.color && saved.skin && saved.hair && saved.hairStyle !== undefined) return saved;
+  } catch { /* fall through to a fresh random look */ }
+  const fresh = randomAvatar();
+  localStorage.setItem('pocketparty_avatar', JSON.stringify(fresh));
+  return fresh;
+}
+
+let myAvatar = loadAvatar();
+let avatarSyncTimer = 0;
+
+function swatchHtml(values, selected, label) {
+  return values.map((v, i) => (
+    `<button type="button" class="swatch" role="radio" aria-checked="${v === selected}" aria-label="${label} ${i + 1}" data-value="${v}" style="--c:${v}"></button>`
+  )).join('');
+}
+
+function renderPickers() {
+  pickColor.innerHTML = swatchHtml(MII_COLORS, myAvatar.color, 'Colour');
+  pickSkin.innerHTML = swatchHtml(SKIN_TONES, myAvatar.skin, 'Skin tone');
+  pickHair.innerHTML = swatchHtml(HAIR_COLORS, myAvatar.hair, 'Hair colour');
+  let styles = '';
+  for (let i = 0; i < HAIR_STYLES; i++) {
+    styles += `<button type="button" class="style-pick" role="radio" aria-checked="${i === myAvatar.hairStyle}" aria-label="Hair style ${i + 1}" data-value="${i}">${miiSVG({ ...myAvatar, hairStyle: i, mood: 'neutral' }, { full: false })}</button>`;
+  }
+  pickStyle.innerHTML = styles;
+}
+
+function renderAvatarPreview() {
+  avatarPreview.innerHTML = miiSVG({ ...myAvatar, mood: 'neutral' }, { full: true });
+  // The idle blink is pure CSS on the eye shapes
+  avatarPreview.querySelectorAll('ellipse[rx="3.6"], circle[r="1.3"]').forEach((el) => el.classList.add('blink'));
+  seatBadgeAvatar.innerHTML = miiSVG({ ...myAvatar, mood: 'happy' }, { full: false });
+}
+
+function syncAvatarSoon() {
+  clearTimeout(avatarSyncTimer);
+  avatarSyncTimer = setTimeout(() => socket.send({ type: MSG.UPDATE_PROFILE, avatar: myAvatar }), 150);
+}
+
+function applyAvatar(next, { bounce = true } = {}) {
+  myAvatar = { ...myAvatar, ...next };
+  localStorage.setItem('pocketparty_avatar', JSON.stringify(myAvatar));
+  renderAvatarPreview();
+  renderPickers();
+  if (bounce) restart(avatarStageBob, 'is-bounce');
+  lastSeatKey = '';
+  if (currentRoom) renderSeatPicker(currentRoom);
+  syncAvatarSoon();
+}
+
+function bindPicker(container, key, parse = (v) => v) {
+  container.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-value]');
+    if (!btn) return;
+    const value = parse(btn.dataset.value);
+    if (myAvatar[key] === value) {
+      restart(avatarStageBob, 'is-bounce');
+      return;
+    }
+    applyAvatar({ [key]: value });
+  });
+}
+bindPicker(pickColor, 'color');
+bindPicker(pickSkin, 'skin');
+bindPicker(pickHair, 'hair');
+bindPicker(pickStyle, 'hairStyle', Number);
+
+btnAvatarRandom.addEventListener('click', () => {
+  restart(btnAvatarRandom, 'is-spin');
+  applyAvatar(randomAvatar());
+});
+
+document.querySelectorAll('.avatar-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.avatar-tab').forEach((t) => {
+      const on = t === tab;
+      t.classList.toggle('active', on);
+      t.setAttribute('aria-selected', String(on));
+    });
+    document.querySelectorAll('.avatar-panel').forEach((p) => {
+      const on = p.dataset.panel === tab.dataset.tab;
+      p.classList.toggle('hidden', !on);
+      if (on) restart(p, 'is-entering');
+    });
+  });
+});
+
+renderAvatarPreview();
+renderPickers();
+if (myName) inputPlayerName.value = myName;
+
+// --- Views ---
+const VIEWS = { lobby: ctrlLobbyView, play: ctrlPlayView, over: ctrlOverView, error: ctrlErrorView };
+
+function setView(name) {
+  if (name === currentView) return;
+  currentView = name;
+  for (const [key, el] of Object.entries(VIEWS)) {
+    if (key !== name) {
+      el.classList.add('hidden');
+      el.classList.remove('is-entering');
+    }
+  }
+  const el = VIEWS[name];
+  el.classList.remove('hidden');
+  restart(el, 'is-entering');
+  clearTimeout(enterTimer);
+  enterTimer = setTimeout(() => el.classList.remove('is-entering'), 1200);
+  document.body.dataset.view = name;
+  if (name === 'lobby') lastTurnKey = '';
+  if (name === 'error') {
+    closeSheet(castModal);
+    closeSheet(settingsModal);
+  }
+  if (name !== 'over') {
+    lastOverKey = '';
+    confettiEl.classList.remove('is-on');
+  }
+  window.scrollTo(0, 0);
+  syncPadRenderer();
+}
+
+// --- Live POV on the pad ---
+function feedsGame(state, gameId) {
+  return !state || !state.gameId || state.gameId === gameId;
+}
+
+function createRenderer(gameId, canvas, options) {
+  const r = gameId === GAMES.BOWLING.id ? new BowlingRenderer(canvas, options) : new CourtRenderer(canvas, options);
+  r.pov = mySeat;
+  r.setRoomCode(roomCode);
+  if (currentState && feedsGame(currentState, gameId)) r.updateState(currentState);
+  return r;
+}
+
+function sizePadCanvas() {
+  const rect = racketPad.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.round(Math.min(rect.width * dpr, 640));
+  const h = Math.round(w * (rect.height / rect.width));
+  if (padCanvas.width !== w) padCanvas.width = w;
+  if (padCanvas.height !== h) padCanvas.height = h;
+}
+
+function syncPadRenderer() {
+  const live = padViewEnabled && currentView === 'play' && !document.hidden;
+  setData(racketPad, 'live', String(padViewEnabled));
+  if (!live) {
+    padRenderer?.stop();
+    return;
+  }
+  const gameId = activeGameId === GAMES.BOWLING.id ? GAMES.BOWLING.id : GAMES.TENNIS.id;
+  if (!padRenderer || padRendererGameId !== gameId) {
+    padRenderer?.stop();
+    padRendererGameId = gameId;
+    sizePadCanvas();
+    padRenderer = createRenderer(gameId, padCanvas, { showEmbeddedHud: false, pov: mySeat });
+  }
+  padRenderer.pov = mySeat;
+  padRenderer.start();
+}
+
+if (window.ResizeObserver) new ResizeObserver(sizePadCanvas).observe(racketPad);
+document.addEventListener('visibilitychange', syncPadRenderer);
+
 // --- Motion controller ---
 const motion = new PhoneMotionController({
   handedness: myHand,
@@ -218,11 +459,11 @@ const motion = new PhoneMotionController({
   onToss: () => triggerToss(),
   onSwing: (swing) => triggerSwing(swing),
   onPose: (pose) => {
-    socket.send({ type: MSG.POSE, pose });
+    if (joined) socket.send({ type: MSG.POSE, pose });
     if (swipeStart) return;
     const deg = clamp(pose.roll * 45, -45, 45);
     const tilt = clamp(pose.pitch * 18, -22, 22);
-    activeVisual().style.transform = `rotate(${deg}deg) translateY(${tilt}px)`;
+    setPose(`translate3d(0, ${tilt.toFixed(1)}px, 0) rotate(${deg.toFixed(1)}deg)`);
   },
   onSensorState: (st) => {
     if (st.active) {
@@ -246,7 +487,15 @@ const isLikelyMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 if (!isLikelyMobile && !PhoneMotionController.needsPermissionPrompt()) {
   sensorBannerText.textContent = 'On a computer, swipe the court or press Space to swing.';
   btnEnableSensors.textContent = 'Try motion';
-  btnEnableSensors.classList.replace('btn-ball', 'btn-court');
+  btnEnableSensors.classList.replace('btn-primary', 'btn-line');
+}
+
+// Pose and swipe both drive the same wrapper; only write when the value changes
+let lastPose = '';
+function setPose(value) {
+  if (value === lastPose) return;
+  lastPose = value;
+  padPose.style.transform = value;
 }
 
 // Live power meter: only runs while sensors stream, and only writes on change
@@ -262,7 +511,7 @@ function startMeterLoop() {
   if (meterRaf) return;
   const loop = () => {
     if (!motion.sensorActive) { meterRaf = 0; return; }
-    if (!document.hidden) setMeter(motion.lastEnergy);
+    if (!document.hidden && currentView === 'play') setMeter(motion.lastEnergy);
     meterRaf = requestAnimationFrame(loop);
   };
   meterRaf = requestAnimationFrame(loop);
@@ -273,16 +522,13 @@ function pulseMeter(power) {
   setTimeout(() => { if (!motion.sensorActive) setMeter(0); }, 260);
 }
 
-function activeVisual() {
-  return activeGameId === GAMES.BOWLING.id ? bowlingBallSvg : racketSvg;
-}
-
 // --- Swing / toss dispatch ---
 function triggerToss() {
   audio.unlock();
   if (phoneSoundEnabled) audio.playToss();
   motion.vibrate('toss');
   flashPad();
+  restart(racketSvg, 'is-toss');
   socket.send({ type: MSG.TOSS });
 }
 
@@ -303,8 +549,7 @@ function triggerSwing(raw = {}) {
     if (phoneSoundEnabled) audio.playWhoosh(power);
     flashPad();
     pulseMeter(power);
-    bowlingBallSvg.style.transform = 'translateY(-36px) scale(1.08)';
-    setTimeout(() => { bowlingBallSvg.style.transform = ''; }, 200);
+    restart(bowlingBallSvg, 'is-bowl');
     return;
   }
 
@@ -333,8 +578,7 @@ function triggerSwing(raw = {}) {
   if (phoneSoundEnabled) audio.playWhoosh(payload.power);
   flashPad();
   pulseMeter(payload.power);
-  racketSvg.style.transform = `rotate(${payload.side === 'backhand' ? 42 : -42}deg) scale(1.08)`;
-  setTimeout(() => { racketSvg.style.transform = ''; }, 180);
+  restart(racketSvg, payload.side === 'backhand' ? 'is-swing-back' : 'is-swing');
 }
 
 function nudgeBowlingLane(delta) {
@@ -344,40 +588,48 @@ function nudgeBowlingLane(delta) {
 }
 
 function flashPad() {
-  racketPad.classList.add('swing-flash');
-  setTimeout(() => racketPad.classList.remove('swing-flash'), 160);
+  restart(racketPad, 'swing-flash');
+  restart(btnTapAction, 'is-hit');
 }
 
-function showShotFeedback(text) {
-  shotFeedback.textContent = text;
+// Pad celebration: ring, sparkles, then the bubble springs in
+const SPARKLE_COUNT = 8;
+for (let i = 0; i < SPARKLE_COUNT; i++) {
+  const s = document.createElement('i');
+  const angle = (360 / SPARKLE_COUNT) * i + (i % 2 ? 12 : -8);
+  s.style.setProperty('--a', `${angle}deg`);
+  s.style.setProperty('--d', `${70 + (i % 3) * 18}px`);
+  s.style.setProperty('--s', String(0.7 + (i % 4) * 0.18));
+  padSparkles.appendChild(s);
+}
+
+function popPad({ big = false } = {}) {
+  restart(padRing, 'is-pop');
+  if (reducedMotion) return;
+  padSparkles.dataset.big = String(big);
+  restart(padSparkles, 'is-pop');
+}
+
+function showShotFeedback(text, tag = '', { sparkle = false, big = false } = {}) {
+  setText(shotFeedbackMain, text);
+  setText(shotFeedbackTag, tag);
+  shotFeedbackTag.classList.toggle('hidden', !tag);
+  setData(shotFeedback, 'big', String(big));
   shotFeedback.classList.remove('hidden');
-  // Restart the pop animation
-  shotFeedback.style.animation = 'none';
-  void shotFeedback.offsetWidth;
-  shotFeedback.style.animation = '';
+  restart(shotFeedback, 'is-pop');
+  if (sparkle) popPad({ big });
   clearTimeout(feedbackTimer);
-  feedbackTimer = setTimeout(() => shotFeedback.classList.add('hidden'), 1800);
+  feedbackTimer = setTimeout(() => shotFeedback.classList.add('hidden'), 1900);
 }
 
 // --- AirPlay offscreen renderer -> live video stream ---
-function createAirPlayRenderer(gameId, canvas) {
-  const r = gameId === GAMES.BOWLING.id
-    ? new BowlingRenderer(canvas, { showEmbeddedHud: true })
-    : new CourtRenderer(canvas, { showEmbeddedHud: true });
-  r.setRoomCode(roomCode);
-  if (currentState && (!currentState.gameId || currentState.gameId === gameId)) {
-    r.updateState(currentState);
-  }
-  r.start();
-  return r;
-}
-
 function ensureAirPlayRendererForGame(gameId) {
   const normalized = gameId === GAMES.BOWLING.id ? GAMES.BOWLING.id : GAMES.TENNIS.id;
   if (!airplayCanvas || !airplayRenderer || airplayRendererGameId === normalized) return;
   airplayRenderer.stop();
   airplayRendererGameId = normalized;
-  airplayRenderer = createAirPlayRenderer(normalized, airplayCanvas);
+  airplayRenderer = createRenderer(normalized, airplayCanvas, { showEmbeddedHud: true, pov: mySeat });
+  airplayRenderer.start();
 }
 
 function ensureAirPlayStreamReady() {
@@ -386,7 +638,8 @@ function ensureAirPlayStreamReady() {
   airplayCanvas.width = 1280;
   airplayCanvas.height = 720;
   airplayRendererGameId = activeGameId;
-  airplayRenderer = createAirPlayRenderer(activeGameId, airplayCanvas);
+  airplayRenderer = createRenderer(activeGameId, airplayCanvas, { showEmbeddedHud: true, pov: mySeat });
+  airplayRenderer.start();
   castBridge.attachAirPlayStream(airplayVideo, airplayCanvas, audio.getMediaStreamTrack());
 }
 
@@ -397,8 +650,13 @@ const METHOD_LABELS = {
   window: 'TV window'
 };
 
+function ownScreenLink() {
+  return `${window.location.origin}/tv?room=${roomCode || ''}&pov=${mySeat + 1}`;
+}
+
 function updateCastUI(status) {
-  castTvUrl.textContent = `${window.location.host}/tv?room=${roomCode || ''}`;
+  setText(castTvUrl, `${window.location.host}/tv?room=${roomCode || ''}`);
+  setText(ownScreenUrl, ownScreenLink());
   if (status.active) {
     const name = status.deviceName || METHOD_LABELS[status.method] || 'TV';
     castStatusText.textContent = `Showing on ${name}`;
@@ -418,30 +676,41 @@ function currentCastStatus() {
 }
 
 // --- Socket handlers ---
-socket.on('open', () => {
-  connMeta.dataset.conn = 'on';
+function joinRoom() {
   if (roomCode) {
     socket.send({
       type: MSG.JOIN_ROOM,
       role: 'controller',
       roomCode,
       createIfMissing: true,
-      preferredSeat: hasJoinedOnce ? mySeat : undefined,
+      preferredSeat: hasJoinedOnce ? mySeat : urlSeat,
       name: myName || undefined,
-      handedness: myHand
+      handedness: myHand,
+      avatar: myAvatar
     });
   } else {
     socket.send({
       type: MSG.CREATE_ROOM,
       role: 'controller',
       name: myName || undefined,
-      handedness: myHand
+      handedness: myHand,
+      avatar: myAvatar
     });
   }
+}
+
+socket.on('open', () => {
+  connMeta.dataset.conn = 'on';
+  document.body.dataset.conn = 'on';
+  joined = false;
+  joinRoom();
 });
 
 socket.on('close', () => {
   connMeta.dataset.conn = 'off';
+  document.body.dataset.conn = 'off';
+  document.body.dataset.joined = 'false';
+  joined = false;
   setText(ctrlRtt, 'Reconnecting…');
 });
 
@@ -450,6 +719,8 @@ socket.on('rtt', (ms) => {
 });
 
 socket.on(MSG.WELCOME, (msg) => {
+  joined = true;
+  document.body.dataset.joined = 'true';
   myClientId = msg.clientId;
   mySeat = msg.seat;
   hasJoinedOnce = true;
@@ -457,6 +728,8 @@ socket.on(MSG.WELCOME, (msg) => {
   roomPill.textContent = roomCode;
   castBridge.setRoomCode(roomCode);
   if (airplayRenderer) airplayRenderer.setRoomCode(roomCode);
+  if (padRenderer) padRenderer.setRoomCode(roomCode);
+  applySeatIdentity();
 
   const url = new URL(window.location.href);
   if (url.searchParams.get('room') !== roomCode) {
@@ -470,9 +743,59 @@ socket.on(MSG.WELCOME, (msg) => {
   if (autoCastMode || autoAirplay) openSheet(castModal);
 });
 
+// An error before a seat is granted means the join failed: show a way out instead of dead controls
+function joinErrorTitle(message) {
+  const m = String(message).toLowerCase();
+  if (m.includes('full')) return 'Room is full';
+  if (m.includes('in progress')) return 'Match in progress';
+  if (m.includes('not found')) return 'Room not found';
+  return 'Couldn’t join';
+}
+
+function showJoinError(message) {
+  setText(errorTitle, joinErrorTitle(message));
+  setText(errorText, message || 'Something went wrong. Try again in a moment.');
+  errorAvatar.innerHTML = miiSVG({ ...myAvatar, mood: 'sad' }, { full: true });
+  setText(seatLabel, 'Not in a room');
+  setText(roomPill, roomCode || '····');
+  setText(seatRole, '');
+  setText(seatBadgeNum, '–');
+  btnJoinRetry.disabled = false;
+  setText(btnJoinRetry, 'Try again');
+  setView('error');
+}
+
 socket.on(MSG.ERROR, ({ message }) => {
-  toast(message, 'error');
+  if (!joined) showJoinError(message);
+  else toast(message, 'error');
 });
+
+btnJoinRetry.addEventListener('click', () => {
+  btnJoinRetry.disabled = true;
+  setText(btnJoinRetry, 'Trying…');
+  joinRoom();
+  // A failed retry answers with another error; if nothing came back, let the player press again
+  setTimeout(() => {
+    if (currentView === 'error') {
+      btnJoinRetry.disabled = false;
+      setText(btnJoinRetry, 'Try again');
+    }
+  }, 2500);
+});
+
+function seatRoleText(s, isBowling) {
+  if (isBowling) return `Bowler ${s.seat + 1}`;
+  return `${s.team === TEAMS.BLUE ? 'Blue' : 'Red'} ${s.role === 'front' ? 'net' : 'baseline'}`;
+}
+
+// Seat colour is the player's identity: header badge, ring, pad glow
+function applySeatIdentity() {
+  setVar(document.body, '--me', seatCss(mySeat));
+  setText(seatBadgeNum, String(mySeat + 1));
+  if (padRenderer) padRenderer.pov = mySeat;
+  if (airplayRenderer) airplayRenderer.pov = mySeat;
+  setText(ownScreenUrl, ownScreenLink());
+}
 
 socket.on(MSG.ROOM_STATE, ({ room }) => {
   currentRoom = room;
@@ -483,14 +806,12 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
   const mine = room.seats.find((s) => s.clientId === myClientId);
   if (mine) {
     mySeat = mine.seat;
-    const color = isBowling ? SEAT_CSS[mine.seat] : TEAM_CSS[mine.team];
-    seatBadge.textContent = String(mine.seat + 1);
-    seatBadge.style.setProperty('--seat', color);
-    bowlingBallSvg.style.setProperty('--seat', color);
-    const role = isBowling ? `Bowler ${mine.seat + 1}` : `${mine.team === TEAMS.BLUE ? 'Blue' : 'Red'} ${mine.role === 'front' ? 'net' : 'baseline'}`;
+    applySeatIdentity();
     setText(seatLabel, mine.name);
-    setText(seatRole, `${role} ·`);
-    if (!inputPlayerName.value && document.activeElement !== inputPlayerName) inputPlayerName.value = mine.name;
+    setText(seatRole, `${seatRoleText(mine, isBowling)} ·`);
+    setData(ctrlTeamBlue.parentElement, 'mine', String(mine.team === TEAMS.BLUE));
+    setData(ctrlTeamRed.parentElement, 'mine', String(mine.team === TEAMS.RED));
+    if (!inputPlayerName.value && document.activeElement !== inputPlayerName && mine.name) inputPlayerName.placeholder = mine.name;
   }
 
   setPressed('#ctrl-game-group .game-tile', (b) => b.dataset.game === activeGameId);
@@ -503,44 +824,93 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
   bowlingBallSvg.classList.toggle('hidden', !isBowling);
   shotModGroup.classList.toggle('hidden', isBowling);
   bowlingControlsGroup.classList.toggle('hidden', !isBowling);
+  setData(document.body, 'game', activeGameId);
 
   setPressed('#ctrl-mode-group .seg-btn', (b) => b.dataset.mode === room.mode);
   setPressed('#ctrl-format-group .seg-btn', (b) => b.dataset.format === room.format);
   setPressed('#ctrl-bowling-format-group .seg-btn', (b) => b.dataset.format === room.format);
   setPressed('#ctrl-diff-group .seg-btn', (b) => b.dataset.diff === room.difficulty);
 
+  setText(startLabel, isBowling ? 'Start bowling' : 'Start tennis');
   if (isBowling) {
-    ctrlLobbyTip.textContent = 'Line up with the arrows, then swing forward or swipe up to roll.';
-    padHint.textContent = 'Swing forward, or swipe up on the lane.';
+    setText(ctrlLobbyTip, 'Line up with the arrows, then swing forward or swipe up to roll.');
+    setText(padHint, 'Swing forward, or swipe up on the lane.');
   } else {
-    ctrlLobbyTip.textContent = 'Hold the phone like a racket handle. Flick up to serve, swing to hit.';
-    padHint.textContent = 'Swing your phone, or swipe across the court.';
+    setText(ctrlLobbyTip, 'Hold the phone like a racket handle. Flick up to serve, swing to hit.');
+    setText(padHint, 'Swing your phone, or swipe across the court.');
   }
 
   renderSeatPicker(room);
 
-  const inLobby = room.phase === PHASE.LOBBY;
-  const isOver = room.phase === PHASE.MATCH_OVER;
-  ctrlLobbyView.classList.toggle('hidden', !inLobby);
-  ctrlPlayView.classList.toggle('hidden', inLobby || isOver);
-  ctrlOverView.classList.toggle('hidden', !isOver);
+  if (room.phase === PHASE.LOBBY) setView('lobby');
+  else if (room.phase === PHASE.MATCH_OVER) setView('over');
+  else setView('play');
+  syncPadRenderer();
 });
 
-function showOver(title, sub) {
-  ctrlLobbyView.classList.add('hidden');
-  ctrlPlayView.classList.add('hidden');
-  ctrlOverView.classList.remove('hidden');
+// --- Match over ---
+let lastOverKey = '';
+const CONFETTI_COLORS = ['#34BEED', '#F0503C', '#5CC24A', '#F5A623', '#FFC928', '#FFFFFF'];
+let confettiBuilt = false;
+
+function buildConfetti() {
+  if (confettiBuilt) return;
+  confettiBuilt = true;
+  for (let i = 0; i < 36; i++) {
+    const p = document.createElement('i');
+    p.style.setProperty('--x', `${(Math.random() * 100).toFixed(1)}%`);
+    p.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 120)}px`);
+    p.style.setProperty('--r', `${Math.round(360 + Math.random() * 540)}deg`);
+    p.style.setProperty('--t', `${(2.6 + Math.random() * 1.6).toFixed(2)}s`);
+    p.style.setProperty('--w', `${(Math.random() * 0.9).toFixed(2)}s`);
+    p.style.setProperty('--c', CONFETTI_COLORS[i % CONFETTI_COLORS.length]);
+    confettiEl.appendChild(p);
+  }
+}
+
+function renderOver(title, sub, iWon) {
   setText(ctrlOverTitle, title);
   setText(ctrlOverSub, sub);
+  const key = `${iWon}|${title}|${sub}`;
+  if (key === lastOverKey) return;
+  lastOverKey = key;
+  overAvatar.innerHTML = miiSVG({ ...myAvatar, mood: iWon ? 'happy' : 'sad' }, { full: true });
+  setData(overAvatar, 'mood', iWon ? 'happy' : 'sad');
+  setData(ctrlOverView, 'win', String(iWon));
+  if (iWon && !reducedMotion) {
+    buildConfetti();
+    restart(confettiEl, 'is-on');
+  } else {
+    confettiEl.classList.remove('is-on');
+  }
+  if (phoneSoundEnabled && iWon) audio.playFanfare?.('match');
 }
 
 function setAction(label, enabled = true) {
-  setText(btnTapAction, label);
+  setText(aBtnLabel, label);
   if (btnTapAction.disabled === enabled) btnTapAction.disabled = !enabled;
 }
 
-function setReady(on) {
-  racketPad.classList.toggle('is-ready', on);
+function setReady(on, cue = 'Swing now!') {
+  if (racketPad.classList.contains('is-ready') !== on) racketPad.classList.toggle('is-ready', on);
+  if (on) setText(padCue, cue);
+}
+
+function setAim(x) {
+  setVar(racketPad, '--aim', String(Math.round(clamp(x, -0.5, 0.5) * 100) / 100));
+}
+
+// The server resets aim and hook at the start of every turn; mirror that so the guide and the throw agree
+function syncBowlTurn(state, isMyTurn) {
+  if (state.phase !== BOWLING_PHASE.AIMING) return;
+  const key = `${state.activeSeat}|${state.currentFrame}|${state.currentRoll}`;
+  if (key === lastTurnKey) return;
+  lastTurnKey = key;
+  if (!isMyTurn) return;
+  bowlHook = Math.abs(state.previewSpin || 0) > 0.05 ? Math.sign(state.previewSpin) * 0.75 : 0;
+  setPressed('#bowling-hook-group .seg-btn', (b) => Number(b.dataset.hook) === bowlHook);
+  bowlLaneX = state.aimX ?? bowlLaneX;
+  if (inputBowlPos) inputBowlPos.value = String(bowlLaneX);
 }
 
 socket.on(MSG.GAME_STATE, ({ state }) => {
@@ -548,24 +918,29 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
   if (state.gameId && state.gameId !== activeGameId) {
     activeGameId = state.gameId;
     ensureAirPlayRendererForGame(activeGameId);
+    syncPadRenderer();
   }
-  if (airplayRenderer) airplayRenderer.updateState(state);
+  if (airplayRenderer && feedsGame(state, airplayRendererGameId)) airplayRenderer.updateState(state);
+  if (padRenderer && feedsGame(state, padRendererGameId)) padRenderer.updateState(state);
 
   if (state.gameId === GAMES.BOWLING.id) {
     setText(ctrlBowlFrame, `Frame ${state.currentFrame}/${state.totalFrames}`);
     const me = state.players?.[mySeat];
     setText(ctrlBowlScore, String(me?.totalScore ?? 0));
     const isMyTurn = state.activeSeat === mySeat;
+    syncBowlTurn(state, isMyTurn);
     const bowler = state.players?.[state.activeSeat];
     const bowlerName = bowler?.name || 'Computer';
     setText(ctrlBowlTurn, isMyTurn ? 'Your turn' : `${bowlerName}’s turn`);
-    if (ctrlBowlTurn.dataset.mine !== String(isMyTurn)) ctrlBowlTurn.dataset.mine = String(isMyTurn);
+    setData(ctrlBowlTurn, 'mine', String(isMyTurn));
     bowlLaneX = state.aimX ?? bowlLaneX;
+    setAim(bowlLaneX);
     if (inputBowlPos && document.activeElement !== inputBowlPos) {
-      inputBowlPos.value = String(bowlLaneX);
+      const v = String(bowlLaneX);
+      if (inputBowlPos.value !== v) inputBowlPos.value = v;
       inputBowlPos.disabled = !isMyTurn || state.phase !== BOWLING_PHASE.AIMING;
     }
-    setReady(isMyTurn && state.phase === BOWLING_PHASE.AIMING);
+    setReady(isMyTurn && state.phase === BOWLING_PHASE.AIMING, 'Your turn!');
 
     if (state.phase === BOWLING_PHASE.AIMING) {
       if (isMyTurn) {
@@ -573,17 +948,20 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
         setAction('Bowl');
       } else {
         setPrompt(`${bowlerName} is bowling`, 'wait');
-        setAction('Wait for your turn', false);
+        setAction('Wait', false);
       }
     } else if (state.phase === BOWLING_PHASE.ROLLING) {
       setPrompt('Rolling…', 'wait');
-      setAction('Rolling…', false);
+      setAction('Rolling', false);
     } else if (state.phase === BOWLING_PHASE.PIN_SETTLE) {
       setPrompt(state.callout?.text ? sentence(state.callout.text) : 'Counting pins…', '');
-      setAction('Counting pins…', false);
+      setAction('Counting', false);
     } else if (state.phase === BOWLING_PHASE.MATCH_OVER) {
       const iWon = Array.isArray(state.winnerSeats) ? state.winnerSeats.includes(mySeat) : state.winnerSeat === mySeat;
-      showOver(iWon ? 'You win' : 'Good game', `You scored ${me?.totalScore ?? 0} over ${state.totalFrames} frames.`);
+      const winner = state.players?.[state.winnerSeats?.[0] ?? state.winnerSeat];
+      const score = `You scored ${me?.totalScore ?? 0} over ${state.totalFrames} frames.`;
+      renderOver(iWon ? 'You win!' : 'Good game', iWon || !winner ? score : `${winner.name} won. ${score}`, iWon);
+      setView('over');
     }
     return;
   }
@@ -596,7 +974,8 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
   const isMyServe = state.serverSeat === mySeat;
   const myPlayer = state.players?.[mySeat];
   const readyToStrike = Boolean(myPlayer?.inStrikeZone);
-  setReady((isMyServe && (state.phase === PHASE.SERVE_READY || state.phase === PHASE.SERVE_TOSS)) || readyToStrike);
+  const serveCue = isMyServe && (state.phase === PHASE.SERVE_READY || state.phase === PHASE.SERVE_TOSS);
+  setReady(serveCue || readyToStrike, state.phase === PHASE.SERVE_READY ? 'Flick to toss!' : 'Swing now!');
 
   if (state.phase === PHASE.SERVE_READY) {
     if (isMyServe) {
@@ -617,18 +996,21 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
   } else if (state.phase === PHASE.RALLY) {
     if (readyToStrike) {
       setPrompt('Swing now!', 'go');
-      setAction('Swing now!');
+      setAction('Swing!');
     } else {
       setPrompt(state.rallyCount > 1 ? `Rally: ${state.rallyCount} shots` : 'Ball in play', '');
       setAction('Swing');
     }
   } else if (state.phase === PHASE.POINT_OVER || state.phase === PHASE.GAME_OVER) {
     setPrompt(state.callout?.text ? sentence(state.callout.text) : (state.phase === PHASE.GAME_OVER ? 'Game' : 'Point'), '');
-    setAction('Next point…', false);
+    setAction('Next point', false);
   } else if (state.phase === PHASE.MATCH_OVER) {
     const myTeam = mySeat % 2 === 0 ? TEAMS.BLUE : TEAMS.RED;
     const iWon = state.winnerTeam === myTeam;
-    showOver(iWon ? 'You win' : 'Good game', `Blue ${state.games[0]}, Red ${state.games[1]} in games.`);
+    const mine = state.games[myTeam];
+    const theirs = state.games[1 - myTeam];
+    renderOver(iWon ? 'You win!' : 'Good game', `${iWon ? 'You won' : 'You lost'} ${Math.max(mine, theirs)}–${Math.min(mine, theirs)} in games.`, iWon);
+    setView('over');
   }
 });
 
@@ -645,17 +1027,19 @@ const SHOT_NAMES = {
 
 socket.on(MSG.GAME_EVENT, ({ event }) => {
   if (airplayRenderer) airplayRenderer.handleGameEvent(event);
+  if (padRenderer && currentView === 'play') padRenderer.handleGameEvent(event);
   if (!event) return;
   if (event.type === 'ball_hit' && event.seat === mySeat) {
     if (phoneSoundEnabled) audio.playHit({ power: event.power, shotType: event.shotType, sweetSpot: event.sweetSpot });
     const name = SHOT_NAMES[event.shotType] || 'Hit';
-    showShotFeedback(`${name} · ${event.mph} mph${event.sweetSpot ? ' · sweet spot' : ''}`);
+    const big = event.shotType === 'smash' || event.shotType === 'rocket_serve';
+    showShotFeedback(`${name} · ${event.mph} mph`, event.sweetSpot ? 'Sweet spot!' : '', { sparkle: true, big: big || Boolean(event.sweetSpot) });
   } else if (event.type === 'bowl_throw' && event.seat === mySeat) {
     if (phoneSoundEnabled) audio.playBowlRoll();
     showShotFeedback(`${event.mph} mph`);
   } else if (event.type === 'roll_over' && event.seat === mySeat) {
-    if (event.isStrike) showShotFeedback('Strike!');
-    else if (event.isSpare) showShotFeedback('Spare!');
+    if (event.isStrike) showShotFeedback('Strike!', '', { sparkle: true, big: true });
+    else if (event.isSpare) showShotFeedback('Spare!', '', { sparkle: true });
     else showShotFeedback(`${event.knocked} pin${event.knocked === 1 ? '' : 's'}`);
   }
 });
@@ -664,10 +1048,14 @@ socket.on(MSG.HAPTIC, ({ pattern }) => {
   motion.vibrate(pattern);
 });
 
+// Seat cards: rebuilt only when what they show changes
 let lastSeatKey = '';
 function renderSeatPicker(room) {
   const isBowling = room.gameId === GAMES.BOWLING.id;
-  const key = JSON.stringify([room.gameId, myClientId, room.seats.map((s) => [s.clientId, s.name, s.isHuman])]);
+  const key = JSON.stringify([
+    room.gameId, myClientId,
+    room.seats.map((s) => [s.clientId, s.name, s.isHuman, s.active, s.color, s.skin, s.hair, s.hairStyle])
+  ]);
   if (key === lastSeatKey) return;
   lastSeatKey = key;
 
@@ -676,14 +1064,19 @@ function renderSeatPicker(room) {
     const isMine = s.clientId === myClientId;
     const takenByOther = s.isHuman && !isMine;
     const btn = document.createElement('button');
-    btn.className = `seat-pick ${isMine ? 'mine' : ''} ${takenByOther ? 'taken' : ''}`;
+    btn.type = 'button';
+    btn.className = `seat-pick${isMine ? ' mine' : ''}${takenByOther ? ' taken' : ''}${s.active === false && !s.isHuman ? ' is-off' : ''}`;
     btn.disabled = takenByOther;
-    btn.style.setProperty('--seat', isBowling ? SEAT_CSS[s.seat] : TEAM_CSS[s.team]);
-    const role = isBowling
-      ? `Bowler ${s.seat + 1}`
-      : `${s.team === TEAMS.BLUE ? 'Blue' : 'Red'} ${s.role === 'front' ? 'net' : 'baseline'}`;
+    btn.style.setProperty('--seat', seatCss(s.seat));
+    const avatar = isMine ? myAvatar : s;
     const who = isMine ? 'You' : (s.isHuman ? escapeHtml(s.name) : 'Computer · tap to take');
-    btn.innerHTML = `<span class="seat-pick-role">${role}</span><span class="seat-pick-who">${who}</span>`;
+    const name = isMine ? '' : (s.isHuman ? '' : escapeHtml(s.name));
+    btn.innerHTML =
+      `<span class="seat-pick-num">${s.seat + 1}</span>` +
+      `<span class="seat-pick-avatar">${miiSVG({ color: avatar.color, skin: avatar.skin, hair: avatar.hair, hairStyle: avatar.hairStyle, mood: 'neutral' }, { full: false })}</span>` +
+      `<span class="seat-pick-role">${seatRoleText(s, isBowling)}</span>` +
+      `<span class="seat-pick-who">${who}</span>` +
+      (name ? `<span class="seat-pick-cpu">${name}</span>` : '');
     if (!isMine && !takenByOther) {
       btn.addEventListener('click', () => socket.send({ type: MSG.SELECT_SEAT, seat: s.seat }));
     }
@@ -691,12 +1084,13 @@ function renderSeatPicker(room) {
   }
 }
 
-// --- Touch swipe pad ---
+// --- Touch swipe pad: the racket or ball follows the finger and springs back on release ---
 let swipeStart = null;
 racketPad.addEventListener('pointerdown', (e) => {
   audio.unlock();
   racketPad.setPointerCapture(e.pointerId);
   swipeStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+  racketPad.classList.add('is-dragging');
 });
 
 let swipeRaf = 0;
@@ -709,15 +1103,15 @@ racketPad.addEventListener('pointermove', (e) => {
     swipeRaf = 0;
     if (!swipeStart || !swipePos) return;
     const { dx, dy } = swipePos;
-    activeVisual().style.transform = `translate(${clamp(dx * 0.25, -45, 45)}px, ${clamp(dy * 0.25, -45, 45)}px) rotate(${clamp(dx * 0.25, -35, 35)}deg)`;
+    setPose(`translate3d(${clamp(dx * 0.3, -60, 60).toFixed(1)}px, ${clamp(dy * 0.3, -60, 60).toFixed(1)}px, 0) rotate(${clamp(dx * 0.25, -35, 35).toFixed(1)}deg)`);
   });
 }, { passive: true });
 
 function clearSwipeVisual() {
   swipeStart = null;
   swipePos = null;
-  racketSvg.style.transform = '';
-  bowlingBallSvg.style.transform = '';
+  racketPad.classList.remove('is-dragging');
+  setPose('');
 }
 
 racketPad.addEventListener('pointercancel', clearSwipeVisual);
@@ -821,6 +1215,13 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('keyup', (e) => keysHeld.delete(e.code));
+
+// A focused action button must not also click on Space/Enter: the window handler already swings
+for (const type of ['keydown', 'keyup']) {
+  btnTapAction.addEventListener(type, (e) => {
+    if (e.code === 'Space' || e.code === 'Enter') e.preventDefault();
+  });
+}
 
 // --- UI listeners ---
 btnEnableSensors.addEventListener('click', async () => {
@@ -964,6 +1365,28 @@ btnCastWindow.addEventListener('click', () => {
   closeSheet(castModal);
 });
 
+btnOwnOpen.addEventListener('click', () => {
+  const res = castBridge.openTVWindow({ pov: mySeat + 1 });
+  if (res.method === 'link') toast('Your browser blocked the new window. Copy the link instead.');
+  else closeSheet(castModal);
+});
+
+btnOwnCopy.addEventListener('click', async () => {
+  const link = ownScreenLink();
+  try {
+    await navigator.clipboard.writeText(link);
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(ownScreenUrl);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try { document.execCommand('copy'); } catch { /* selection stays so it can be copied by hand */ }
+  }
+  setText(btnOwnCopy, 'Copied!');
+  setTimeout(() => setText(btnOwnCopy, 'Copy link'), 1600);
+});
+
 // --- Settings sheet ---
 btnCtrlSettings.addEventListener('click', () => openSheet(settingsModal));
 btnCloseSettings.addEventListener('click', () => closeSheet(settingsModal));
@@ -977,9 +1400,17 @@ chkPhoneSound.addEventListener('change', () => {
   phoneSoundEnabled = chkPhoneSound.checked;
   localStorage.setItem('pocketparty_sound', phoneSoundEnabled ? 'on' : 'off');
 });
+chkPadView.addEventListener('change', () => {
+  padViewEnabled = chkPadView.checked;
+  localStorage.setItem('pocketparty_padview', padViewEnabled ? 'on' : 'off');
+  syncPadRenderer();
+});
 btnModalLobby.addEventListener('click', () => {
   socket.send({ type: MSG.RETURN_LOBBY });
   closeSheet(settingsModal);
 });
 
+setData(document.body, 'view', 'lobby');
+setVar(document.body, '--me', seatCss(mySeat));
+syncPadRenderer();
 socket.connect();

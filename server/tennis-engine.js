@@ -10,8 +10,19 @@ import {
   PHASE,
   formatScore,
   netHeightAt,
-  clamp
+  clamp,
+  applySeatPlayer,
+  cpuName,
+  finiteNumber
 } from '../shared/protocol.js';
+
+const isSeat = (seat) => Number.isInteger(seat) && seat >= 0 && seat < SEAT_DEFS.length;
+const SWING_ELEVATIONS = new Set(['flat', 'lob', 'smash', 'toss']);
+const SWING_SIDES = new Set(['forehand', 'backhand', 'auto']);
+
+// One strike envelope shared by the hit check and the phone/TV "swing now" cue,
+// so the cue is lit exactly when a swing would connect.
+const STRIKE_REACH = { x: 2.75, z: 2.85, radius: 3.15, height: 3.9 };
 
 const GRAVITY = 11.2; // Tuned for satisfying arcade tennis hang time & crisp bounce
 const AIR_DRAG = 0.13;
@@ -70,6 +81,7 @@ export class TennisEngine {
     this.lastHitterSeat = -1;
     this.lastHitterTeam = -1;
     this.winnerTeam = -1;
+    this.lastPointTeam = -1;
     this._resetTransientState();
 
     // Match statistics
@@ -117,8 +129,9 @@ export class TennisEngine {
       role: def.role,
       name: def.defaultName,
       color: def.color,
-      accent: def.accent,
-      visor: def.visor,
+      skin: def.skin,
+      hair: def.hair,
+      hairStyle: def.hairStyle,
       isHuman: false,
       clientId: null,
       handedness: 'right',
@@ -144,7 +157,9 @@ export class TennisEngine {
     };
   }
 
-  setConfig({ mode, format, difficulty }) {
+  setConfig({ mode, format, difficulty } = {}) {
+    // Mode and format are locked once a match is live; only the lobby and results screens change them
+    if (this._isLive()) return;
     if (mode && Object.values(MATCH_MODES).includes(mode)) {
       this.mode = mode;
     }
@@ -160,16 +175,25 @@ export class TennisEngine {
     }
   }
 
-  setSeatPlayer(seat, { isHuman, clientId, name, handedness, color }) {
+  _isLive() {
+    return this.phase !== PHASE.LOBBY && this.phase !== PHASE.MATCH_OVER;
+  }
+
+  // Whether a human may take this seat right now. A live singles match keeps
+  // its two players: a third phone must wait instead of flipping it to doubles.
+  canSeat(seat) {
+    if (!isSeat(seat)) return false;
+    if (!this._isLive()) return true;
+    return this.mode === MATCH_MODES.DOUBLES || seat < 2;
+  }
+
+  setSeatPlayer(seat, info) {
+    if (!isSeat(seat)) return;
     const p = this.players[seat];
-    if (!p) return;
-    p.isHuman = Boolean(isHuman);
-    p.clientId = clientId || null;
-    if (name) p.name = String(name).slice(0, 14);
-    if (handedness === 'left' || handedness === 'right') p.handedness = handedness;
-    if (color) p.color = color;
-    // Automatically switch to doubles if a human takes seat 2 or 3
-    if (isHuman && seat >= 2) {
+    const wasLive = this._isLive();
+    applySeatPlayer(p, info && typeof info === 'object' ? info : {});
+    // Automatically switch to doubles if a human takes seat 2 or 3 (never mid-match)
+    if (p.isHuman && seat >= 2 && !(wasLive && this.mode === MATCH_MODES.SINGLES)) {
       this.mode = MATCH_MODES.DOUBLES;
     }
     this._syncActivePlayers();
@@ -179,11 +203,7 @@ export class TennisEngine {
     const isDoubles = this.mode === MATCH_MODES.DOUBLES;
     for (const p of this.players) {
       p.active = isDoubles || p.seat < 2;
-      if (!p.isHuman) {
-        const diffLabel = this.difficulty === CPU_DIFFICULTIES.CHAMPION ? 'PRO+' :
-          this.difficulty === CPU_DIFFICULTIES.ROOKIE ? 'CPU' : 'CPU';
-        p.name = `${diffLabel} ${p.seat + 1}`;
-      }
+      if (!p.isHuman) p.name = cpuName(p.seat, this.difficulty);
     }
   }
 
@@ -260,6 +280,7 @@ export class TennisEngine {
     }
     this.phase = PHASE.SERVE_READY;
     this.phaseTimer = 0;
+    this.lastPointTeam = -1;
     this.isServeBall = true;
     this.rallyCount = 0;
     this.lastHitterSeat = -1;
@@ -341,17 +362,17 @@ export class TennisEngine {
   // --- Player Input Handlers ---
 
   handlePose(seat, pose) {
-    const p = this.players[seat];
-    if (!p || !pose) return;
-    p.pose.pitch = clamp(Number(pose.pitch) || 0, -1.5, 1.5);
-    p.pose.roll = clamp(Number(pose.roll) || 0, -1.5, 1.5);
-    p.pose.yaw = clamp(Number(pose.yaw) || 0, -1.5, 1.5);
+    const p = isSeat(seat) ? this.players[seat] : null;
+    if (!p || !pose || typeof pose !== 'object') return;
+    p.pose.pitch = clamp(finiteNumber(pose.pitch), -1.5, 1.5);
+    p.pose.roll = clamp(finiteNumber(pose.roll), -1.5, 1.5);
+    p.pose.yaw = clamp(finiteNumber(pose.yaw), -1.5, 1.5);
   }
 
   handleMoveNudge(seat, nudgeX) {
-    const p = this.players[seat];
+    const p = isSeat(seat) ? this.players[seat] : null;
     if (!p) return;
-    p.nudgeX = clamp(Number(nudgeX) || 0, -1, 1);
+    p.nudgeX = clamp(finiteNumber(nudgeX), -1, 1);
   }
 
   handleToss(seat) {
@@ -361,15 +382,16 @@ export class TennisEngine {
     return true;
   }
 
-  handleSwing(seat, input = {}) {
-    const player = this.players[seat];
+  handleSwing(seat, input) {
+    const player = isSeat(seat) ? this.players[seat] : null;
     if (!player || !player.active) return false;
+    const safe = input && typeof input === 'object' ? input : {};
 
-    const power = clamp(Number(input.power ?? 0.72), 0.2, 1.0);
-    const spin = clamp(Number(input.spin ?? 0), -1, 1);
-    const aim = clamp(Number(input.aim ?? 0), -1, 1);
-    const elevation = input.elevation || 'flat'; // 'flat' | 'lob' | 'smash' | 'toss'
-    const side = input.side || 'auto'; // 'forehand' | 'backhand' | 'auto'
+    const power = clamp(finiteNumber(safe.power, 0.72), 0.2, 1.0);
+    const spin = clamp(finiteNumber(safe.spin), -1, 1);
+    const aim = clamp(finiteNumber(safe.aim), -1, 1);
+    const elevation = SWING_ELEVATIONS.has(safe.elevation) ? safe.elevation : 'flat';
+    const side = SWING_SIDES.has(safe.side) ? safe.side : 'auto';
 
     // If in SERVE_READY and server flicks up / swings, toss the ball!
     if (this.phase === PHASE.SERVE_READY && seat === this.serverSeat) {
@@ -491,26 +513,35 @@ export class TennisEngine {
     });
   }
 
-  _tryExecuteRallyHit(player, swingData) {
+  // Single source of truth for "can this player return the ball right now?".
+  // The swing resolver and the strike-zone cue in the snapshot both use it.
+  _canStrikeBall(player) {
+    if (this.phase !== PHASE.RALLY || !this.ball.inPlay || !player.active) return false;
     if (player.hitCooldown > 0) return false;
     // Cannot hit your own team's shot back immediately
     if (this.lastHitterTeam === player.team) return false;
+    // Must bounce once on a serve before being returned!
+    if (this.isServeBall && this.ball.bounces === 0) return false;
 
     const sideSign = player.team === TEAMS.BLUE ? 1 : -1;
     // Ball must be on or approaching this player's half of the court
     if (this.ball.z * sideSign < -0.5) return false;
-    // If ball is moving away from us after crossing us? Allow slight behind-body recovery.
+
+    // Forgiving arcade strike envelope!
+    const dx = this.ball.x - player.x;
+    const dz = this.ball.z - player.z;
+    if (Math.abs(dx) > STRIKE_REACH.x || Math.abs(dz) > STRIKE_REACH.z) return false;
+    if (Math.hypot(dx, dz) > STRIKE_REACH.radius) return false;
+    return this.ball.y <= STRIKE_REACH.height;
+  }
+
+  _tryExecuteRallyHit(player, swingData) {
+    if (!this._canStrikeBall(player)) return false;
+
+    const sideSign = player.team === TEAMS.BLUE ? 1 : -1;
     const dx = this.ball.x - player.x;
     const dz = this.ball.z - player.z;
     const horizDist = Math.hypot(dx, dz);
-
-    // Forgiving arcade strike envelope!
-    const maxReach = 3.15;
-    if (Math.abs(dx) > 2.75 || Math.abs(dz) > 2.85 || horizDist > maxReach) return false;
-    if (this.ball.y > 3.9) return false;
-
-    // Must bounce once on a serve before being returned!
-    if (this.isServeBall && this.ball.bounces === 0) return false;
 
     // Determine contact quality & timing
     const isLunge = horizDist > 1.78;
@@ -786,6 +817,11 @@ export class TennisEngine {
 
     if (this.phase === PHASE.RALLY) {
       this._stepBall(clampedDt);
+      // The ball step may have just ended the point (net, out, double bounce, let)
+      if (this.phase !== PHASE.RALLY) {
+        for (const p of this.players) p.pendingSwing = null;
+        return;
+      }
       this._stepPlayers(clampedDt);
       this._stepBufferedSwingsAndAI(clampedDt);
       return;
@@ -1193,6 +1229,7 @@ export class TennisEngine {
   _awardPoint(winnerTeam, calloutText, kind) {
     this.stats.totalRallies++;
     this.points[winnerTeam]++;
+    this.lastPointTeam = winnerTeam;
 
     const pB = this.points[TEAMS.BLUE];
     const pR = this.points[TEAMS.RED];
@@ -1283,14 +1320,7 @@ export class TennisEngine {
   }
 
   _isPlayerInStrikeZone(p) {
-    if (this.phase !== PHASE.RALLY || !p.active || p.hitCooldown > 0) return false;
-    if (this.lastHitterTeam === p.team) return false;
-    if (this.isServeBall && this.ball.bounces === 0) return false;
-    const sideSign = p.team === TEAMS.BLUE ? 1 : -1;
-    if (this.ball.z * sideSign < -0.5) return false;
-    const dx = this.ball.x - p.x;
-    const dz = this.ball.z - p.z;
-    return Math.abs(dx) <= 2.95 && Math.abs(dz) <= 3.15 && Math.hypot(dx, dz) <= 3.45 && this.ball.y <= 3.9;
+    return this._canStrikeBall(p);
   }
 
   getSnapshot() {
@@ -1310,6 +1340,7 @@ export class TennisEngine {
       rallyCount: this.rallyCount,
       lastShotMph: this.lastShotMph,
       winnerTeam: this.winnerTeam,
+      lastPointTeam: this.lastPointTeam,
       netWave: Number(this.netWave.toFixed(3)),
       cameraImpulse: Number(this.cameraImpulse.toFixed(3)),
       callout: this.lastCallout && (this.clock - this.lastCallout.at < 2.4) ? this.lastCallout : null,
@@ -1340,8 +1371,9 @@ export class TennisEngine {
         role: p.role,
         name: p.name,
         color: p.color,
-        accent: p.accent,
-        visor: p.visor,
+        skin: p.skin,
+        hair: p.hair,
+        hairStyle: p.hairStyle,
         isHuman: p.isHuman,
         active: p.active,
         handedness: p.handedness,

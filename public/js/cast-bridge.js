@@ -165,11 +165,17 @@ export class CastBridge {
   }
 
   // --- 2. W3C Presentation API (Chromecast & Secondary Displays without App ID) ---
-  async startPresentationCast() {
+  // pov is the 1-based player number shown in TV links (seat index + 1)
+  tvUrl({ pov } = {}) {
+    const povPart = Number.isInteger(pov) && pov >= 1 ? `&pov=${pov}` : '';
+    return `${window.location.origin}/tv.html?room=${encodeURIComponent(this.roomCode)}${povPart}`;
+  }
+
+  async startPresentationCast({ pov } = {}) {
     if (!('PresentationRequest' in window)) {
       throw new Error('Presentation API not supported in this browser.');
     }
-    const tvUrl = `${window.location.origin}/tv.html?room=${encodeURIComponent(this.roomCode)}&cast=presentation`;
+    const tvUrl = `${this.tvUrl({ pov })}&cast=presentation`;
     const request = new PresentationRequest([tvUrl]);
     const connection = await request.start();
     this.presentationConnection = connection;
@@ -299,9 +305,10 @@ export class CastBridge {
     return this.openTVWindow();
   }
 
-  openTVWindow() {
-    const tvUrl = `${window.location.origin}/tv.html?room=${encodeURIComponent(this.roomCode)}`;
-    const win = window.open(tvUrl, 'pocketparty_tv', 'width=1280,height=740');
+  openTVWindow({ pov } = {}) {
+    const tvUrl = this.tvUrl({ pov });
+    const name = Number.isInteger(pov) && pov >= 1 ? `pocketparty_tv_${pov}` : 'pocketparty_tv';
+    const win = window.open(tvUrl, name, 'width=1280,height=740');
     if (win) {
       this.tvWindow = win;
       this.activeMethod = 'window';

@@ -7,8 +7,16 @@ import {
   SEAT_DEFS,
   MATCH_MODES,
   MATCH_FORMATS,
-  CPU_DIFFICULTIES
+  CPU_DIFFICULTIES,
+  sanitizeAvatar,
+  sanitizeName
 } from '../shared/protocol.js';
+
+// Rooms nobody ever joined (or everyone left) are dropped after this long.
+const EMPTY_ROOM_TTL_MS = 90000;
+
+const isSeatIndex = (seat) => Number.isInteger(seat) && seat >= 0 && seat < SEAT_DEFS.length;
+const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 import { TennisEngine } from './tennis-engine.js';
 import { BowlingEngine } from './bowling-engine.js';
 
@@ -27,13 +35,14 @@ function generateRoomCode(existing) {
 }
 
 export class GameRoom {
-  constructor(code, onEmpty) {
+  constructor(code, onEmpty, options = {}) {
     this.code = code;
     this.createdAt = Date.now();
     this.onEmpty = onEmpty;
+    this.emptyTtlMs = Number.isFinite(options.emptyTtlMs) ? options.emptyTtlMs : EMPTY_ROOM_TTL_MS;
 
     this.displays = new Set(); // TV / Chromecast Receiver / Presentation clients
-    this.controllers = new Map(); // clientId -> { ws, seat, name, handedness, color, castMethod }
+    this.controllers = new Map(); // clientId -> { ws, seat, name, handedness, avatar }
     this.hostClientId = null;
     this.castState = {
       active: false,
@@ -51,6 +60,9 @@ export class GameRoom {
     // 60Hz authoritative simulation loop, 30Hz state broadcast
     this._loop = setInterval(() => this._tick(), 1000 / 60);
     this._loop.unref?.();
+
+    // A room created over REST that nobody ever opens must not live forever
+    this._scheduleEmptyCleanup();
   }
 
   _createEngine(gameId) {
@@ -74,15 +86,7 @@ export class GameRoom {
 
     this.gameId = gameId;
     this.engine = this._createEngine(gameId);
-    for (const ctrl of this.controllers.values()) {
-      this.engine.setSeatPlayer(ctrl.seat, {
-        isHuman: true,
-        clientId: ctrl.clientId,
-        name: ctrl.name,
-        handedness: ctrl.handedness,
-        color: ctrl.color
-      });
-    }
+    for (const ctrl of this.controllers.values()) this._seatController(ctrl);
     this.broadcastRoomState();
     this.broadcastGameState();
   }
@@ -143,6 +147,16 @@ export class GameRoom {
     }
   }
 
+  _seatController(ctrl) {
+    this.engine.setSeatPlayer(ctrl.seat, {
+      isHuman: true,
+      clientId: ctrl.clientId,
+      name: ctrl.name,
+      handedness: ctrl.handedness,
+      ...ctrl.avatar
+    });
+  }
+
   _findControllerBySeat(seat) {
     for (const ctrl of this.controllers.values()) {
       if (ctrl.seat === seat) return ctrl;
@@ -151,16 +165,17 @@ export class GameRoom {
   }
 
   addDisplay(ws, meta = {}) {
+    if (!isPlainObject(meta)) meta = {};
     this._cancelEmptyTimer();
     ws._roomCode = this.code;
     ws._role = 'display';
     this.displays.add(ws);
 
-    if (meta.castMethod) {
+    if (typeof meta.castMethod === 'string' && meta.castMethod) {
       this.castState = {
         active: true,
-        method: meta.castMethod,
-        deviceName: meta.deviceName || 'TV Display'
+        method: meta.castMethod.slice(0, 32),
+        deviceName: (typeof meta.deviceName === 'string' && meta.deviceName.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60)) || 'TV Display'
       };
     } else if (!this.castState.active) {
       this.castState = { active: true, method: 'tv_browser', deviceName: 'TV Screen' };
@@ -177,21 +192,24 @@ export class GameRoom {
   }
 
   addController(ws, meta = {}) {
-    this._cancelEmptyTimer();
-    const preferredSeat = typeof meta.preferredSeat === 'number' ? meta.preferredSeat : null;
+    if (!isPlainObject(meta)) meta = {};
+    const preferredSeat = isSeatIndex(meta.preferredSeat) ? meta.preferredSeat : null;
     const seat = this._allocateSeat(preferredSeat);
     if (seat === -1) {
-      ws.sendJSON({ type: MSG.ERROR, message: 'Room is full (4/4 players).' });
+      const message = this.controllers.size >= SEAT_DEFS.length
+        ? 'Room is full (4/4 players).'
+        : 'A match is already in progress with no free player slot. Join when it ends.';
+      ws.sendJSON({ type: MSG.ERROR, message });
       return false;
     }
 
+    this._cancelEmptyTimer();
     ws._roomCode = this.code;
     ws._role = 'controller';
 
     const def = SEAT_DEFS[seat];
-    const name = (meta.name && String(meta.name).trim().slice(0, 14)) || def.defaultName;
+    const name = sanitizeName(meta.name) || def.defaultName;
     const handedness = meta.handedness === 'left' ? 'left' : 'right';
-    const color = meta.color || def.color;
 
     const record = {
       ws,
@@ -199,7 +217,7 @@ export class GameRoom {
       seat,
       name,
       handedness,
-      color,
+      avatar: sanitizeAvatar(meta.avatar || meta),
       joinedAt: Date.now()
     };
     this.controllers.set(ws.id, record);
@@ -208,13 +226,7 @@ export class GameRoom {
       this.hostClientId = ws.id;
     }
 
-    this.engine.setSeatPlayer(seat, {
-      isHuman: true,
-      clientId: ws.id,
-      name,
-      handedness,
-      color
-    });
+    this._seatController(record);
 
     ws.sendJSON({
       type: MSG.WELCOME,
@@ -230,16 +242,21 @@ export class GameRoom {
     return true;
   }
 
+  // Seats a new phone may take right now. While a match is live the lineup is
+  // locked: joiners only reclaim a seat the CPU is playing, so nobody ends up
+  // watching from an inactive seat and live singles never silently becomes doubles.
+  _joinableSeats() {
+    return SEAT_DEFS.map((def) => def.seat).filter((seat) => this.engine.canSeat(seat));
+  }
+
   _allocateSeat(preferredSeat) {
     const taken = new Set([...this.controllers.values()].map((c) => c.seat));
-    if (preferredSeat !== null && preferredSeat >= 0 && preferredSeat < 4 && !taken.has(preferredSeat)) {
+    const joinable = this._joinableSeats().filter((seat) => !taken.has(seat));
+    if (preferredSeat !== null && joinable.includes(preferredSeat)) {
       return preferredSeat;
     }
     // Natural fill order: P1 (Blue Back), P2 (Red Back), P3 (Blue Front), P4 (Red Front)
-    for (const s of [0, 1, 2, 3]) {
-      if (!taken.has(s)) return s;
-    }
-    return -1;
+    return joinable.length ? joinable[0] : -1;
   }
 
   removeClient(ws) {
@@ -271,7 +288,7 @@ export class GameRoom {
   selectSeat(clientId, targetSeat) {
     const ctrl = this.controllers.get(clientId);
     if (!ctrl) return;
-    if (typeof targetSeat !== 'number' || targetSeat < 0 || targetSeat > 3) return;
+    if (!isSeatIndex(targetSeat) || targetSeat === ctrl.seat) return;
     if (this.engine.phase !== PHASE.LOBBY) return;
 
     // Ensure target seat is not occupied by another human
@@ -279,47 +296,36 @@ export class GameRoom {
       if (other.seat === targetSeat) return;
     }
 
-    const oldSeat = ctrl.seat;
-    this.engine.setSeatPlayer(oldSeat, { isHuman: false, clientId: null });
+    this.engine.setSeatPlayer(ctrl.seat, { isHuman: false, clientId: null });
     ctrl.seat = targetSeat;
-    const def = SEAT_DEFS[targetSeat];
-    ctrl.color = def.color;
-    this.engine.setSeatPlayer(targetSeat, {
-      isHuman: true,
-      clientId: ctrl.clientId,
-      name: ctrl.name,
-      handedness: ctrl.handedness,
-      color: ctrl.color
-    });
+    this._seatController(ctrl);
 
     this.broadcastRoomState();
     this.broadcastGameState();
   }
 
-  updateProfile(clientId, { name, handedness, color }) {
+  updateProfile(clientId, { name, handedness, avatar, ...rest } = {}) {
     const ctrl = this.controllers.get(clientId);
     if (!ctrl) return;
-    if (name && String(name).trim()) ctrl.name = String(name).trim().slice(0, 14);
+    const cleanName = sanitizeName(name);
+    if (cleanName) ctrl.name = cleanName;
     if (handedness === 'left' || handedness === 'right') ctrl.handedness = handedness;
-    if (color && /^#[0-9a-fA-F]{6}$/.test(color)) ctrl.color = color;
+    Object.assign(ctrl.avatar, sanitizeAvatar(isPlainObject(avatar) ? avatar : rest));
 
-    this.engine.setSeatPlayer(ctrl.seat, {
-      isHuman: true,
-      clientId: ctrl.clientId,
-      name: ctrl.name,
-      handedness: ctrl.handedness,
-      color: ctrl.color
-    });
+    this._seatController(ctrl);
     this.broadcastRoomState();
     this.broadcastGameState();
   }
 
   updateConfig(config) {
-    if (this.engine.phase !== PHASE.LOBBY) return;
-    // Don't switch back to singles if a human occupies seat 2 or 3
+    if (this.engine.phase !== PHASE.LOBBY || !isPlainObject(config)) return;
+    // Don't switch back to singles if a human occupies seat 2 or 3 (other settings still apply)
     if (this.gameId === GAMES.TENNIS.id && config.mode === MATCH_MODES.SINGLES) {
       for (const c of this.controllers.values()) {
-        if (c.seat >= 2) return;
+        if (c.seat >= 2) {
+          config = { ...config, mode: undefined };
+          break;
+        }
       }
     }
     this.engine.setConfig(config);
@@ -330,21 +336,24 @@ export class GameRoom {
   updateCastStatus(status) {
     this.castState = {
       active: Boolean(status.active),
-      method: status.method || this.castState.method,
-      deviceName: status.deviceName || null
+      method: typeof status.method === 'string' && status.method ? status.method.slice(0, 32) : this.castState.method,
+      deviceName: typeof status.deviceName === 'string' && status.deviceName
+        ? status.deviceName.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60) || null
+        : null
     };
     this.broadcastRoomState();
   }
 
   handleMessage(ws, msg) {
+    if (!isPlainObject(msg) || typeof msg.type !== 'string') return;
     const ctrl = this.controllers.get(ws.id);
 
     switch (msg.type) {
       case MSG.SELECT_GAME:
-        this.selectGame(msg.gameId);
+        if (typeof msg.gameId === 'string') this.selectGame(msg.gameId);
         break;
       case MSG.UPDATE_CONFIG:
-        this.updateConfig(msg.config || {});
+        this.updateConfig(msg.config);
         break;
       case MSG.SELECT_SEAT:
         this.selectSeat(ws.id, msg.seat);
@@ -354,6 +363,8 @@ export class GameRoom {
         break;
       case MSG.START_MATCH:
       case MSG.REMATCH:
+        // Only from the lobby or results screen: a stray tap must not reset a live match
+        if (this.engine.phase !== PHASE.LOBBY && this.engine.phase !== PHASE.MATCH_OVER) break;
         this.engine.startMatch();
         this.broadcastRoomState();
         this.broadcastGameState();
@@ -388,7 +399,7 @@ export class GameRoom {
         }
         break;
       case MSG.CAST_STATUS:
-        this.updateCastStatus(msg);
+        if (this.displays.has(ws) || ctrl) this.updateCastStatus(msg);
         break;
       case MSG.PING:
         ws.sendJSON({ type: MSG.PONG, t: msg.t, serverTime: Date.now() });
@@ -410,6 +421,9 @@ export class GameRoom {
         clientId: ctrl ? ctrl.clientId : null,
         name: p.name,
         color: p.color,
+        skin: p.skin,
+        hair: p.hair,
+        hairStyle: p.hairStyle,
         handedness: p.handedness
       };
     });
@@ -455,7 +469,7 @@ export class GameRoom {
         this.destroy();
         this.onEmpty?.(this.code);
       }
-    }, 90000);
+    }, this.emptyTtlMs);
     this._emptyTimer.unref?.();
   }
 
@@ -473,8 +487,9 @@ export class GameRoom {
 }
 
 export class RoomManager {
-  constructor() {
+  constructor(options = {}) {
     this.rooms = new Map();
+    this.options = options;
   }
 
   createRoom(customCode = null) {
@@ -483,8 +498,8 @@ export class RoomManager {
       code = generateRoomCode(this.rooms);
     }
     const room = new GameRoom(code, (emptyCode) => {
-      this.rooms.delete(emptyCode);
-    });
+      if (this.rooms.get(emptyCode) === room) this.rooms.delete(emptyCode);
+    }, { emptyTtlMs: this.options.emptyRoomTtlMs });
     this.rooms.set(code, room);
     return room;
   }
@@ -508,6 +523,7 @@ export class RoomManager {
       } catch {
         return;
       }
+      if (!isPlainObject(msg) || typeof msg.type !== 'string') return;
 
       if (msg.type === MSG.PING) {
         ws.sendJSON({ type: MSG.PONG, t: msg.t, serverTime: Date.now() });

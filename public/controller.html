@@ -3,207 +3,286 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0F2350">
+  <meta name="theme-color" content="#EEF3F7">
   <title>PocketParty controller</title>
-  <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/nunito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
+  <link rel="stylesheet" href="/css/controller.css">
 </head>
 <body class="ctrl-body">
   <header class="ctrl-header">
     <div class="ctrl-id">
-      <span id="seat-badge" class="seat-badge">–</span>
+      <span id="seat-badge" class="seat-badge" aria-hidden="true">
+        <span id="seat-badge-avatar" class="seat-badge-avatar"></span>
+        <span id="seat-badge-num" class="seat-badge-num">–</span>
+      </span>
       <div class="ctrl-id-text">
         <div id="seat-label" class="ctrl-name">Connecting…</div>
         <div id="conn-meta" class="ctrl-meta" data-conn="off">
           <span class="dot"></span>
           <span id="seat-role"></span>
-          <span>Room <span id="room-pill">····</span></span>
+          <span>Room <b id="room-pill">····</b></span>
           <span id="ctrl-rtt"></span>
         </div>
       </div>
     </div>
-    <button id="btn-cast-tv" class="btn btn-court ctrl-cast-btn">
+    <button id="btn-cast-tv" class="ctrl-cast-btn" type="button">
       <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg>
       <span id="cast-btn-label">Cast</span>
     </button>
-    <button id="btn-ctrl-settings" class="icon-btn" title="Settings" aria-label="Settings">
+    <button id="btn-ctrl-settings" class="icon-btn ctrl-round-btn" type="button" title="Settings" aria-label="Settings">
       <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-sliders"/></svg>
     </button>
   </header>
 
   <main class="ctrl-main">
-    <div id="sensor-banner" class="banner">
+    <div id="sensor-banner" class="ctrl-banner">
+      <svg class="icon ctrl-banner-icon" aria-hidden="true"><use href="/icons.svg#i-motion"/></svg>
       <p id="sensor-banner-text">Turn on motion to swing your phone like a racket.</p>
-      <button id="btn-enable-sensors" class="btn btn-ball">Turn on motion</button>
+      <button id="btn-enable-sensors" class="btn btn-primary btn-sm" type="button">Turn on motion</button>
     </div>
 
     <div id="airplay-pip" class="airplay-pip hidden">
       <video id="airplay-video" x-webkit-airplay="allow" playsinline autoplay muted></video>
       <div class="airplay-pip-bar">
         <span>AirPlay feed</span>
-        <div style="display:flex; gap:0.375rem;">
-          <button id="btn-airplay-picker-inline" class="btn btn-ball btn-sm">Choose TV</button>
-          <button id="btn-hide-pip" class="btn btn-court btn-sm">Hide</button>
+        <div class="airplay-pip-actions">
+          <button id="btn-airplay-picker-inline" class="btn btn-primary btn-sm" type="button">Choose TV</button>
+          <button id="btn-hide-pip" class="btn btn-line btn-sm" type="button">Hide</button>
         </div>
       </div>
     </div>
 
     <!-- Lobby -->
-    <section id="ctrl-lobby-view" class="ctrl-lobby">
-      <div class="ctrl-section">
+    <section id="ctrl-lobby-view" class="ctrl-view ctrl-lobby" data-view="lobby">
+      <div class="avatar-card" style="--i:0">
+        <div class="avatar-card-top">
+          <div id="avatar-stage" class="avatar-stage">
+            <div class="avatar-stage-floor"></div>
+            <div id="avatar-stage-bob" class="avatar-bob"><div id="avatar-preview" class="avatar-live"></div></div>
+          </div>
+          <div class="avatar-card-side">
+            <div class="field">
+              <label class="label" for="input-player-name">Your name</label>
+              <input id="input-player-name" class="input" maxlength="14" placeholder="Player 1" autocomplete="nickname" enterkeyhint="done">
+            </div>
+            <div class="field">
+              <span class="label">Hand</span>
+              <div class="seg" id="hand-group">
+                <button class="seg-btn active" type="button" data-hand="right">Right</button>
+                <button class="seg-btn" type="button" data-hand="left">Left</button>
+              </div>
+            </div>
+          </div>
+          <button id="btn-avatar-random" class="avatar-dice" type="button" title="Surprise me" aria-label="Random look">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <rect x="4" y="4" width="24" height="24" rx="6"/>
+              <circle cx="11" cy="11" r="2.2"/><circle cx="21" cy="11" r="2.2"/><circle cx="16" cy="16" r="2.2"/>
+              <circle cx="11" cy="21" r="2.2"/><circle cx="21" cy="21" r="2.2"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="avatar-tabs" role="tablist" aria-label="Look">
+          <button class="avatar-tab active" type="button" role="tab" data-tab="color" aria-selected="true">Colour</button>
+          <button class="avatar-tab" type="button" role="tab" data-tab="skin" aria-selected="false">Skin</button>
+          <button class="avatar-tab" type="button" role="tab" data-tab="hair" aria-selected="false">Hair</button>
+          <button class="avatar-tab" type="button" role="tab" data-tab="style" aria-selected="false">Style</button>
+        </div>
+        <div class="avatar-panels">
+          <div class="avatar-panel" data-panel="color" role="tabpanel">
+            <div id="pick-color" class="swatches swatches-12" role="radiogroup" aria-label="Favourite colour"></div>
+          </div>
+          <div class="avatar-panel hidden" data-panel="skin" role="tabpanel">
+            <div id="pick-skin" class="swatches swatches-6" role="radiogroup" aria-label="Skin tone"></div>
+          </div>
+          <div class="avatar-panel hidden" data-panel="hair" role="tabpanel">
+            <div id="pick-hair" class="swatches swatches-6" role="radiogroup" aria-label="Hair colour"></div>
+          </div>
+          <div class="avatar-panel hidden" data-panel="style" role="tabpanel">
+            <div id="pick-style" class="style-picks" role="radiogroup" aria-label="Hair style"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ctrl-section" style="--i:1">
         <span class="label">Game</span>
         <div class="ctrl-games" id="ctrl-game-group">
-          <button class="game-tile active" data-game="tennis" aria-pressed="true">
+          <button class="game-tile active" type="button" data-game="tennis" aria-pressed="true">
             <svg aria-hidden="true"><use href="/icons.svg#g-tennis"/></svg>
             <span class="game-tile-name">Tennis</span>
           </button>
-          <button class="game-tile" data-game="bowling" aria-pressed="false">
+          <button class="game-tile" type="button" data-game="bowling" aria-pressed="false">
             <svg aria-hidden="true"><use href="/icons.svg#g-bowling"/></svg>
             <span class="game-tile-name">Bowling</span>
           </button>
         </div>
       </div>
 
-      <div class="you-row">
-        <div class="field">
-          <label class="label" for="input-player-name">Your name</label>
-          <input id="input-player-name" class="input" maxlength="14" placeholder="Player 1" autocomplete="nickname" enterkeyhint="done">
+      <div class="ctrl-section" style="--i:2">
+        <span class="label">Seats</span>
+        <div id="seat-picker-grid" class="seat-grid"></div>
+      </div>
+
+      <div class="ctrl-settings-card" style="--i:3">
+        <div class="ctrl-row" id="ctrl-mode-row">
+          <span class="label">Players</span>
+          <div class="seg" id="ctrl-mode-group">
+            <button class="seg-btn active" type="button" data-mode="singles">Singles</button>
+            <button class="seg-btn" type="button" data-mode="doubles">Doubles</button>
+          </div>
         </div>
-        <div class="field">
-          <span class="label">Hand</span>
-          <div class="seg" id="hand-group">
-            <button class="seg-btn active" data-hand="right">Right</button>
-            <button class="seg-btn" data-hand="left">Left</button>
+
+        <div class="ctrl-row" id="ctrl-format-row">
+          <span class="label">Length</span>
+          <div class="seg" id="ctrl-format-group">
+            <button class="seg-btn active" type="button" data-format="one_game">1 game</button>
+            <button class="seg-btn" type="button" data-format="best_of_3">Best of 3</button>
+            <button class="seg-btn" type="button" data-format="best_of_5">Best of 5</button>
+          </div>
+        </div>
+
+        <div class="ctrl-row hidden" id="ctrl-bowling-format-row">
+          <span class="label">Frames</span>
+          <div class="seg" id="ctrl-bowling-format-group">
+            <button class="seg-btn" type="button" data-format="quick_3">3</button>
+            <button class="seg-btn active" type="button" data-format="classic_5">5</button>
+            <button class="seg-btn" type="button" data-format="full_10">10</button>
+          </div>
+        </div>
+
+        <div class="ctrl-row">
+          <span class="label">Computer</span>
+          <div class="seg" id="ctrl-diff-group">
+            <button class="seg-btn" type="button" data-diff="rookie">Easy</button>
+            <button class="seg-btn active" type="button" data-diff="pro">Medium</button>
+            <button class="seg-btn" type="button" data-diff="champion">Hard</button>
           </div>
         </div>
       </div>
 
-      <div class="ctrl-section">
-        <span class="label">Seat</span>
-        <div id="seat-picker-grid" class="seat-grid"></div>
-      </div>
-
-      <div class="ctrl-section" id="ctrl-mode-row">
-        <span class="label">Players</span>
-        <div class="seg" id="ctrl-mode-group">
-          <button class="seg-btn active" data-mode="singles">Singles</button>
-          <button class="seg-btn" data-mode="doubles">Doubles</button>
-        </div>
-      </div>
-
-      <div class="ctrl-section" id="ctrl-format-row">
-        <span class="label">Length</span>
-        <div class="seg" id="ctrl-format-group">
-          <button class="seg-btn active" data-format="one_game">1 game</button>
-          <button class="seg-btn" data-format="best_of_3">Best of 3</button>
-          <button class="seg-btn" data-format="best_of_5">Best of 5</button>
-        </div>
-      </div>
-
-      <div class="ctrl-section hidden" id="ctrl-bowling-format-row">
-        <span class="label">Frames</span>
-        <div class="seg" id="ctrl-bowling-format-group">
-          <button class="seg-btn" data-format="quick_3">3</button>
-          <button class="seg-btn active" data-format="classic_5">5</button>
-          <button class="seg-btn" data-format="full_10">10</button>
-        </div>
-      </div>
-
-      <div class="ctrl-section">
-        <span class="label">Computer players</span>
-        <div class="seg" id="ctrl-diff-group">
-          <button class="seg-btn" data-diff="rookie">Easy</button>
-          <button class="seg-btn active" data-diff="pro">Medium</button>
-          <button class="seg-btn" data-diff="champion">Hard</button>
-        </div>
-      </div>
-
-      <div class="ctrl-start">
-        <button id="btn-ctrl-start" class="btn btn-ball btn-lg btn-block">Start match</button>
+      <div class="ctrl-start" style="--i:4">
+        <button id="btn-ctrl-start" class="btn btn-primary btn-lg btn-block start-btn" type="button">
+          <span class="start-btn-shine" aria-hidden="true"></span>
+          <span id="start-label">Start tennis</span>
+        </button>
         <p id="ctrl-lobby-tip" class="hint">Hold the phone like a racket handle. Flick up to serve, swing to hit.</p>
       </div>
     </section>
 
     <!-- Playing -->
-    <section id="ctrl-play-view" class="ctrl-play hidden">
-      <div id="ctrl-tennis-strip" class="scoreline">
-        <div class="score-team" style="--team:var(--blue)">
-          <span class="team-code">BLU</span>
+    <section id="ctrl-play-view" class="ctrl-view ctrl-play hidden" data-view="play">
+      <div id="ctrl-tennis-strip" class="score-strip" style="--i:0">
+        <div class="score-team" style="--team:var(--seat-1, #34BEED)">
+          <span id="ctrl-team-blue" class="team-name">Blue</span>
           <span id="ctrl-games-blue" class="games">0</span>
           <span id="ctrl-pts-blue" class="pts">0</span>
         </div>
-        <span class="score-mid">games · pts</span>
-        <div class="score-team right" style="--team:var(--red)">
-          <span class="team-code">RED</span>
-          <span id="ctrl-games-red" class="games">0</span>
+        <span class="score-mid">games<br>points</span>
+        <div class="score-team right" style="--team:var(--seat-2, #F0503C)">
           <span id="ctrl-pts-red" class="pts">0</span>
+          <span id="ctrl-games-red" class="games">0</span>
+          <span id="ctrl-team-red" class="team-name">Red</span>
         </div>
       </div>
 
-      <div id="ctrl-bowling-strip" class="scoreline bowl-line hidden">
-        <span id="ctrl-bowl-frame" class="frame">Frame 1/5</span>
-        <span id="ctrl-bowl-turn" class="turn">Your turn</span>
-        <span id="ctrl-bowl-score" class="total">0</span>
+      <div id="ctrl-bowling-strip" class="score-strip bowl-strip hidden" style="--i:0">
+        <span id="ctrl-bowl-frame" class="bowl-frame">Frame 1/5</span>
+        <span id="ctrl-bowl-turn" class="bowl-turn">Your turn</span>
+        <span class="bowl-total"><small>Score</small><b id="ctrl-bowl-score">0</b></span>
       </div>
 
-      <div id="ctrl-prompt" class="prompt" aria-live="polite">Get ready</div>
+      <div id="ctrl-prompt" class="prompt" aria-live="polite" style="--i:1">Get ready</div>
 
-      <div id="racket-pad" class="pad">
-        <div id="shot-feedback" class="shot-feedback hidden"></div>
+      <div id="racket-pad" class="pad" style="--i:2">
+        <canvas id="pad-canvas" class="pad-canvas" aria-hidden="true"></canvas>
+        <div class="pad-shade" aria-hidden="true"></div>
+        <div class="pad-glow" aria-hidden="true"></div>
+        <div id="pad-ring" class="pad-ring" aria-hidden="true"></div>
+        <div id="pad-sparkles" class="pad-sparkles" aria-hidden="true"></div>
+        <span id="pad-cue" class="pad-cue" aria-hidden="true">Swing now!</span>
 
-        <svg id="racket-svg" class="pad-visual" viewBox="0 0 120 175" aria-hidden="true">
-          <g stroke="rgba(244,247,251,0.38)" stroke-width="1.6">
-            <line x1="36" y1="16" x2="36" y2="96"/>
-            <line x1="48" y1="9" x2="48" y2="103"/>
-            <line x1="60" y1="7" x2="60" y2="105"/>
-            <line x1="72" y1="9" x2="72" y2="103"/>
-            <line x1="84" y1="16" x2="84" y2="96"/>
-            <line x1="24" y1="36" x2="96" y2="36"/>
-            <line x1="19" y1="56" x2="101" y2="56"/>
-            <line x1="24" y1="76" x2="96" y2="76"/>
-          </g>
-          <ellipse cx="60" cy="56" rx="42" ry="50" fill="none" stroke="#F4F7FB" stroke-width="7"/>
-          <path d="M44 102 L56 128 L64 128 L76 102" fill="none" stroke="#F4F7FB" stroke-width="6" stroke-linejoin="round"/>
-          <rect x="53" y="126" width="14" height="44" rx="3" fill="#0F2350"/>
-          <path d="M53 136h14M53 146h14M53 156h14" stroke="#DCF542" stroke-width="2"/>
-        </svg>
+        <div id="shot-feedback" class="shot-bubble hidden">
+          <span id="shot-feedback-main" class="shot-bubble-main"></span>
+          <span id="shot-feedback-tag" class="shot-bubble-tag hidden"></span>
+        </div>
 
-        <svg id="bowling-ball-svg" class="pad-visual ball-visual hidden" viewBox="0 0 140 140" aria-hidden="true">
-          <circle cx="70" cy="70" r="56" fill="var(--seat, #5B9BFF)"/>
-          <path d="M28 52a48 48 0 0 1 30-32" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="6" stroke-linecap="round"/>
-          <circle cx="84" cy="46" r="7" fill="#0A1838"/>
-          <circle cx="100" cy="58" r="7" fill="#0A1838"/>
-          <circle cx="87" cy="67" r="6" fill="#0A1838"/>
-        </svg>
+        <div class="pad-float">
+          <div id="pad-pose" class="pad-pose">
+          <svg id="racket-svg" class="pad-visual" viewBox="0 0 120 175" aria-hidden="true">
+            <defs>
+              <linearGradient id="rk-frame" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#FFFFFF"/>
+                <stop offset="1" stop-color="#C9D3DC"/>
+              </linearGradient>
+              <radialGradient id="rk-face" cx="0.4" cy="0.35" r="0.7">
+                <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.75"/>
+                <stop offset="1" stop-color="#DDEFF8" stop-opacity="0.25"/>
+              </radialGradient>
+            </defs>
+            <ellipse cx="60" cy="56" rx="42" ry="50" fill="url(#rk-face)"/>
+            <g stroke="rgba(59,70,80,0.28)" stroke-width="1.4">
+              <line x1="36" y1="16" x2="36" y2="96"/>
+              <line x1="48" y1="9" x2="48" y2="103"/>
+              <line x1="60" y1="7" x2="60" y2="105"/>
+              <line x1="72" y1="9" x2="72" y2="103"/>
+              <line x1="84" y1="16" x2="84" y2="96"/>
+              <line x1="24" y1="36" x2="96" y2="36"/>
+              <line x1="19" y1="56" x2="101" y2="56"/>
+              <line x1="24" y1="76" x2="96" y2="76"/>
+            </g>
+            <ellipse cx="60" cy="56" rx="42" ry="50" fill="none" class="me-stroke" stroke-width="8"/>
+            <ellipse cx="60" cy="56" rx="42" ry="50" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="2" stroke-dasharray="40 300" stroke-dashoffset="-200"/>
+            <path d="M44 102 L56 128 L64 128 L76 102" fill="none" class="me-stroke" stroke-width="6" stroke-linejoin="round"/>
+            <rect x="52" y="126" width="16" height="45" rx="6" fill="#3B4650"/>
+            <path d="M52 137h16M52 148h16M52 159h16" stroke="rgba(255,255,255,0.35)" stroke-width="2"/>
+          </svg>
+
+          <svg id="bowling-ball-svg" class="pad-visual ball-visual hidden" viewBox="0 0 140 140" aria-hidden="true">
+            <defs>
+              <radialGradient id="bb-shine" cx="0.35" cy="0.3" r="0.75">
+                <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.65"/>
+                <stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0"/>
+                <stop offset="1" stop-color="#000000" stop-opacity="0.28"/>
+              </radialGradient>
+            </defs>
+            <circle cx="70" cy="70" r="56" class="me-fill"/>
+            <circle cx="70" cy="70" r="56" fill="url(#bb-shine)"/>
+            <circle cx="84" cy="46" r="7" fill="#2E3740"/>
+            <circle cx="100" cy="58" r="7" fill="#2E3740"/>
+            <circle cx="87" cy="67" r="6" fill="#2E3740"/>
+          </svg>
+          </div>
+        </div>
 
         <p id="pad-hint" class="pad-hint">Swing your phone, or swipe across the court.</p>
-
-        <div class="meter">
-          <div class="meter-top">
-            <span>Swing power</span>
-            <span id="sensor-mode-label">Touch</span>
-          </div>
-          <div class="meter-bar"><div id="swing-meter-fill" class="meter-fill"></div></div>
-        </div>
       </div>
 
-      <div class="ctrl-tools">
+      <div class="meter" style="--i:3">
+        <div class="meter-top">
+          <span>Power</span>
+          <span id="sensor-mode-label" class="meter-mode">Touch</span>
+        </div>
+        <div class="meter-bar"><div id="swing-meter-fill" class="meter-fill"></div></div>
+      </div>
+
+      <div class="ctrl-tools" style="--i:4">
         <div class="seg" id="shot-mod-group" role="group" aria-label="Shot type">
-          <button class="seg-btn active" data-mod="auto">Auto</button>
-          <button class="seg-btn" data-mod="topspin">Topspin</button>
-          <button class="seg-btn" data-mod="slice">Slice</button>
-          <button class="seg-btn" data-mod="lob">Lob</button>
+          <button class="seg-btn active" type="button" data-mod="auto">Auto</button>
+          <button class="seg-btn" type="button" data-mod="topspin">Topspin</button>
+          <button class="seg-btn" type="button" data-mod="slice">Slice</button>
+          <button class="seg-btn" type="button" data-mod="lob">Lob</button>
         </div>
 
         <div id="bowling-controls-group" class="ctrl-tools hidden">
           <div class="aim-row">
-            <button id="btn-bowl-left" class="icon-btn" type="button" aria-label="Move left">
+            <button id="btn-bowl-left" class="icon-btn ctrl-round-btn" type="button" aria-label="Move left">
               <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-chevron-left"/></svg>
             </button>
-            <input id="input-bowl-pos" type="range" min="-0.42" max="0.42" step="0.02" value="0.08" aria-label="Lane position" style="flex:1; accent-color:#DCF542;">
-            <button id="btn-bowl-center" class="btn btn-court" type="button" style="padding:8px 12px;">Center</button>
-            <button id="btn-bowl-right" class="icon-btn" type="button" aria-label="Move right">
+            <input id="input-bowl-pos" class="ctrl-range" type="range" min="-0.42" max="0.42" step="0.02" value="0.08" aria-label="Lane position">
+            <button id="btn-bowl-center" class="btn btn-line btn-sm" type="button">Center</button>
+            <button id="btn-bowl-right" class="icon-btn ctrl-round-btn" type="button" aria-label="Move right">
               <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-chevron-right"/></svg>
             </button>
           </div>
@@ -215,81 +294,131 @@
         </div>
       </div>
 
-      <div class="action-row">
-        <button id="btn-tap-action" class="btn btn-ball btn-lg">Swing</button>
-        <button id="btn-calibrate" class="icon-btn" title="Recenter motion" aria-label="Recenter motion">
+      <div class="action-row" style="--i:5">
+        <span class="action-spacer" aria-hidden="true"></span>
+        <button id="btn-tap-action" class="a-btn" type="button">
+          <span class="a-btn-letter" aria-hidden="true">A</span>
+          <span id="a-btn-label" class="a-btn-label">Swing</span>
+        </button>
+        <button id="btn-calibrate" class="icon-btn ctrl-round-btn" type="button" title="Recenter motion" aria-label="Recenter motion">
           <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-target"/></svg>
         </button>
       </div>
     </section>
 
     <!-- Match over -->
-    <section id="ctrl-over-view" class="ctrl-over hidden">
-      <h2 id="ctrl-over-title" class="display">Good game</h2>
-      <p id="ctrl-over-sub"></p>
-      <button id="btn-ctrl-rematch" class="btn btn-ball btn-lg">Rematch</button>
-      <button id="btn-ctrl-lobby" class="btn btn-line">Back to lobby</button>
+    <section id="ctrl-over-view" class="ctrl-view ctrl-over hidden" data-view="over">
+      <div id="ctrl-confetti" class="confetti" aria-hidden="true"></div>
+      <div class="over-stage" style="--i:0">
+        <div class="over-rays" aria-hidden="true"></div>
+        <div id="over-avatar" class="over-avatar avatar-live"></div>
+      </div>
+      <h2 id="ctrl-over-title" class="over-title" style="--i:1">Good game</h2>
+      <p id="ctrl-over-sub" class="over-sub" style="--i:2"></p>
+      <div class="over-actions" style="--i:3">
+        <button id="btn-ctrl-rematch" class="btn btn-primary btn-lg btn-block" type="button">Rematch</button>
+        <button id="btn-ctrl-lobby" class="btn btn-line btn-block" type="button">Back to lobby</button>
+      </div>
+    </section>
+
+    <!-- Join failed -->
+    <section id="ctrl-error-view" class="ctrl-view ctrl-error hidden" data-view="error">
+      <div id="error-avatar" class="error-avatar avatar-live" style="--i:0"></div>
+      <h2 id="ctrl-error-title" class="over-title" style="--i:1">Couldn’t join</h2>
+      <p id="ctrl-error-text" class="over-sub" style="--i:2"></p>
+      <div class="over-actions" style="--i:3">
+        <button id="btn-join-retry" class="btn btn-primary btn-lg btn-block" type="button">Try again</button>
+        <a href="/" class="btn btn-line btn-block">Back to home</a>
+      </div>
     </section>
   </main>
 
-  <dialog id="cast-modal" class="sheet" aria-labelledby="cast-title">
+  <dialog id="cast-modal" class="sheet ctrl-sheet" aria-labelledby="cast-title">
     <div class="sheet-body">
       <div class="sheet-head">
         <h2 id="cast-title">Show on a TV</h2>
-        <button id="btn-close-cast-modal" class="icon-btn" aria-label="Close">
+        <button id="btn-close-cast-modal" class="icon-btn" type="button" aria-label="Close">
           <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-close"/></svg>
         </button>
       </div>
-      <div id="cast-status-line" class="status-line"><span class="dot"></span><span id="cast-status-text">Not casting</span></div>
+      <div id="cast-status-line" class="cast-status" data-state="off"><span class="dot"></span><span id="cast-status-text">Not casting</span></div>
       <div class="option-list">
-        <button id="btn-cast-google" class="option">
-          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg>
-          <span class="option-title">Chromecast or Google TV</span>
-          <span class="option-sub">Works in Chrome on Android and desktop</span>
+        <button id="btn-cast-google" class="ctrl-option" type="button">
+          <span class="ctrl-option-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg></span>
+          <span class="ctrl-option-text">
+            <span class="option-title">Chromecast or Google TV</span>
+            <span class="option-sub">Works in Chrome on Android and desktop</span>
+          </span>
         </button>
-        <button id="btn-cast-airplay" class="option">
-          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-airplay"/></svg>
-          <span class="option-title">AirPlay</span>
-          <span class="option-sub">Streams from this phone to an Apple TV</span>
+        <button id="btn-cast-airplay" class="ctrl-option" type="button">
+          <span class="ctrl-option-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-airplay"/></svg></span>
+          <span class="ctrl-option-text">
+            <span class="option-title">AirPlay</span>
+            <span class="option-sub">Streams your view from this phone to an Apple TV</span>
+          </span>
         </button>
-        <button id="btn-cast-window" class="option">
-          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-window"/></svg>
-          <span class="option-title">Open in a new window</span>
-          <span class="option-sub">Drag it to a TV or second screen</span>
+        <button id="btn-cast-window" class="ctrl-option" type="button">
+          <span class="ctrl-option-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-window"/></svg></span>
+          <span class="ctrl-option-text">
+            <span class="option-title">Open in a new window</span>
+            <span class="option-sub">Drag it to a TV or second screen</span>
+          </span>
         </button>
       </div>
+
+      <div class="own-screen" id="own-screen">
+        <div class="own-screen-head">
+          <span class="own-screen-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-tv"/></svg></span>
+          <div>
+            <div class="option-title">Your own screen</div>
+            <div class="option-sub">A second TV or laptop can show just your view.</div>
+          </div>
+        </div>
+        <div class="own-screen-url"><span id="own-screen-url" class="url"></span></div>
+        <div class="own-screen-actions">
+          <button id="btn-own-copy" class="btn btn-line btn-sm" type="button">Copy link</button>
+          <button id="btn-own-open" class="btn btn-primary btn-sm" type="button">Open</button>
+        </div>
+      </div>
+
       <p class="note">On a smart TV or laptop, open <span id="cast-tv-url" class="url"></span> in its browser. This phone stays the controller.</p>
     </div>
   </dialog>
 
-  <dialog id="settings-modal" class="sheet" aria-labelledby="settings-title">
+  <dialog id="settings-modal" class="sheet ctrl-sheet" aria-labelledby="settings-title">
     <div class="sheet-body">
       <div class="sheet-head">
         <h2 id="settings-title">Settings</h2>
-        <button id="btn-close-settings" class="icon-btn" aria-label="Close">
+        <button id="btn-close-settings" class="icon-btn" type="button" aria-label="Close">
           <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-close"/></svg>
         </button>
       </div>
-      <div class="field">
-        <label class="label" for="input-sensitivity">Swing sensitivity <span id="sens-val" style="color:var(--chalk)">1.00×</span></label>
-        <input id="input-sensitivity" class="range" type="range" min="0.6" max="1.45" step="0.05" value="1.0">
+      <div class="settings-group">
+        <div class="field">
+          <label class="label settings-label" for="input-sensitivity">Swing sensitivity <span id="sens-val" class="sens-val">1.00×</span></label>
+          <input id="input-sensitivity" class="ctrl-range" type="range" min="0.6" max="1.45" step="0.05" value="1.0">
+        </div>
+        <label class="switch-row">
+          <span>Play hit sounds on this phone</span>
+          <input id="chk-phone-sound" class="switch" type="checkbox" checked>
+        </label>
+        <label class="switch-row">
+          <span>Show live view on the pad</span>
+          <input id="chk-pad-view" class="switch" type="checkbox" checked>
+        </label>
       </div>
-      <label class="check-row">
-        <input id="chk-phone-sound" type="checkbox" checked>
-        Play hit sounds on this phone
-      </label>
-      <div class="note">
-        <div class="label" style="color:var(--chalk)">Keyboard</div>
+      <div class="settings-group">
+        <div class="label">Keyboard</div>
         <dl class="keys">
-          <dt>Space</dt><dd>Serve or swing</dd>
-          <dt>A / D</dt><dd>Aim left or right</dd>
-          <dt>W</dt><dd>Lob</dd>
-          <dt>S</dt><dd>Slice</dd>
-          <dt>Shift</dt><dd>Smash, or a harder bowl</dd>
+          <dt><kbd>Space</kbd></dt><dd>Serve, swing or bowl</dd>
+          <dt><kbd>A</kbd> <kbd>D</kbd></dt><dd>Aim left or right</dd>
+          <dt><kbd>W</kbd></dt><dd>Lob</dd>
+          <dt><kbd>S</kbd></dt><dd>Slice</dd>
+          <dt><kbd>Shift</kbd></dt><dd>Smash, or a harder bowl</dd>
         </dl>
       </div>
       <div class="sheet-actions">
-        <button id="btn-modal-lobby" class="btn btn-line">Back to lobby</button>
+        <button id="btn-modal-lobby" class="btn btn-line" type="button">Back to lobby</button>
         <a href="/" class="btn btn-danger">Leave room</a>
       </div>
     </div>

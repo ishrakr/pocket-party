@@ -3,50 +3,43 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#0F2350">
+  <meta name="theme-color" content="#F4F7F9">
   <meta name="description" content="Put tennis or bowling on your TV and swing your phone to play. Up to four players, nothing to install.">
   <title>PocketParty: motion tennis and bowling on your TV</title>
-  <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/nunito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
 <body class="landing">
+  <div class="bubbles" aria-hidden="true"><i style="--x:6%;--s:1.6;--t:28s;--d:-11s"></i><i style="--x:18%;--s:2.6;--t:25s;--d:-16s"></i><i style="--x:29%;--s:2.7;--t:27s;--d:-14s"></i><i style="--x:37%;--s:2.5;--t:22s;--d:-20s"></i><i style="--x:51%;--s:1.9;--t:24s;--d:-3s"></i><i style="--x:60%;--s:3;--t:20s;--d:-1s"></i><i style="--x:75%;--s:2.9;--t:16s;--d:-8s"></i><i style="--x:82%;--s:3.4;--t:19s;--d:-15s"></i><i style="--x:94%;--s:4.1;--t:23s;--d:-8s"></i><b style="--x:78%;--y:20%;--d:-1.4s"></b><b style="--x:43%;--y:71%;--d:-2.3s"></b><b style="--x:15%;--y:19%;--d:-1.9s"></b><b style="--x:29%;--y:46%;--d:-2s"></b><b style="--x:64%;--y:9%;--d:-0.2s"></b></div>
+
   <div class="landing-wrap">
-    <header class="topbar">
+    <header class="topbar" data-enter>
       <a class="wordmark" href="/" aria-label="PocketParty home">
-        <svg aria-hidden="true"><use href="/icons.svg#g-tennis"/></svg>
-        PocketParty
+        <img src="/favicon.svg" alt="" width="34" height="34">
+        <span>Pocket<b>Party</b></span>
       </a>
-      <a class="btn btn-line btn-sm" href="/tv.html">
-        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-tv"/></svg>
-        This is the TV
+      <a class="btn btn-line btn-sm" href="/demo.html">
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-play"/></svg>
+        Try it here
       </a>
     </header>
 
-    <section class="hero">
-      <h1 class="display">Your phone is the racket.</h1>
-      <p>Put tennis or bowling on the TV, then swing your phone to play. Up to four people, nothing to install.</p>
+    <section class="hero" data-enter>
+      <div id="hero-miis" class="hero-miis" aria-hidden="true"></div>
+      <h1 class="display">Your phone is the <span class="hl">racket.</span></h1>
+      <p>Tennis and bowling on the big screen. Swing your phone to play with up to four friends. Nothing to install.</p>
     </section>
 
-    <main class="court">
-      <div class="court-lines" aria-hidden="true">
-        <span class="l-outer"></span>
-        <span class="l-single-top"></span>
-        <span class="l-single-bot"></span>
-        <span class="l-svc-left"></span>
-        <span class="l-svc-right"></span>
-        <span class="l-center"></span>
-        <span class="l-mark-left"></span>
-        <span class="l-mark-right"></span>
-        <span class="l-net"></span>
-      </div>
-      <svg class="ball-mark" aria-hidden="true"><use href="/icons.svg#g-tennis"/></svg>
-
-      <section class="court-half" aria-labelledby="host-title">
-        <h2 id="host-title" class="display">Host a game</h2>
-        <p>Start a room on this phone and send the court to your TV. Your phone becomes player 1.</p>
-        <div class="actions">
-          <button id="btn-cast-and-play" class="btn btn-ball btn-lg">
+    <main class="channels" data-enter>
+      <section class="channel channel-host" style="--i:0" aria-labelledby="host-title">
+        <div class="channel-art" aria-hidden="true">
+          <svg class="icon"><use href="/icons.svg#i-cast"/></svg>
+        </div>
+        <h2 id="host-title" class="channel-title">Host a game</h2>
+        <p class="channel-text">Send the court to your TV. This phone becomes player 1.</p>
+        <div class="channel-actions">
+          <button id="btn-cast-and-play" class="btn btn-primary btn-lg btn-block">
             <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg>
             Cast to TV
           </button>
@@ -54,44 +47,69 @@
         </div>
       </section>
 
-      <section class="court-half court-half-join" aria-labelledby="join-title">
-        <h2 id="join-title" class="display">Join a game</h2>
-        <p>Enter the four-character code shown on the TV, or scan its QR code.</p>
-        <div class="actions">
+      <section class="channel channel-join" style="--i:1" aria-labelledby="join-title">
+        <div class="channel-art" aria-hidden="true">
+          <svg class="icon"><use href="/icons.svg#i-users"/></svg>
+        </div>
+        <h2 id="join-title" class="channel-title">Join a game</h2>
+        <p class="channel-text">Type the code on the TV, or scan its QR code.</p>
+        <div class="channel-actions">
           <form id="join-form" class="code-form" autocomplete="off">
             <label for="input-room-code" class="sr-only">Room code</label>
             <input id="input-room-code" class="code-input" maxlength="4" placeholder="ABCD" inputmode="text" autocapitalize="characters" spellcheck="false" required>
-            <button type="submit" class="btn btn-ball btn-lg">Join</button>
+            <button type="submit" class="btn btn-primary btn-lg">Join</button>
           </form>
-          <p id="join-error" class="hidden" role="alert" style="color:#ffd9d4; font-weight:600; font-size:0.9375rem;"></p>
+          <p id="join-error" class="form-error hidden" role="alert"></p>
         </div>
       </section>
+
+      <a class="channel channel-tv" style="--i:2" href="/tv.html">
+        <div class="channel-art" aria-hidden="true">
+          <svg class="icon"><use href="/icons.svg#i-tv"/></svg>
+        </div>
+        <h2 class="channel-title">This is the TV</h2>
+        <p class="channel-text">Open the big screen here and let phones join it.</p>
+        <span class="channel-go">
+          Open TV screen
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-chevron-right"/></svg>
+        </span>
+      </a>
     </main>
 
-    <ol class="steps">
-      <li>
-        <h3>Put the court on the TV</h3>
-        <p>Cast from your phone, or open <span id="tv-url-inline" class="url">/tv</span> in any TV or laptop browser.</p>
+    <section class="demo-strip" data-enter>
+      <div class="demo-strip-art" aria-hidden="true">
+        <span class="mini-phone"></span><span class="mini-tv"></span><span class="mini-phone"></span>
+      </div>
+      <p><strong>No TV nearby?</strong> Play on this screen with two keyboard players side by side.</p>
+      <a href="/demo.html" class="btn btn-gold">
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-keyboard"/></svg>
+        Try it here
+      </a>
+    </section>
+
+    <ol class="steps" data-enter>
+      <li style="--i:0">
+        <span class="step-num">1</span>
+        <h3>Put it on the TV</h3>
+        <p>Cast from your phone, or open <span id="tv-url-inline" class="url">/tv</span> on any TV or laptop.</p>
       </li>
-      <li>
+      <li style="--i:1">
+        <span class="step-num">2</span>
         <h3>Everyone joins</h3>
-        <p>Friends scan the QR code on the TV. Empty seats are played by the computer.</p>
+        <p>Friends scan the QR code. The computer fills any empty seats.</p>
       </li>
-      <li>
-        <h3>Swing</h3>
-        <p>Flick up to serve, swing to hit, roll your wrist for spin. Phones without motion sensors can swipe.</p>
+      <li style="--i:2">
+        <span class="step-num">3</span>
+        <h3>Swing!</h3>
+        <p>Flick up to serve, swing to hit, roll your wrist for spin. No sensors? Swipe instead.</p>
       </li>
     </ol>
 
-    <section class="demo-strip">
-      <p><strong>No TV nearby?</strong>Try it on this screen with the court and a controller side by side.</p>
-      <a href="/demo.html" class="btn btn-court">Open split-screen demo</a>
-    </section>
-
     <details class="setup">
       <summary>
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-sliders"/></svg>
         Casting and network setup
-        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-chevron-down"/></svg>
+        <svg class="icon chev" aria-hidden="true"><use href="/icons.svg#i-chevron-down"/></svg>
       </summary>
       <div class="setup-body">
         <div>
@@ -106,12 +124,14 @@
           <label class="label" for="input-cast-appid">Google Cast app ID (optional)</label>
           <div class="appid-row">
             <input id="input-cast-appid" class="input" placeholder="e.g. A1B2C3D4" spellcheck="false">
-            <button id="btn-save-appid" class="btn btn-court">Save app ID</button>
+            <button id="btn-save-appid" class="btn btn-line">Save app ID</button>
           </div>
-          <p id="appid-status" class="muted" style="margin-top:0.5rem;">Only needed for native Chromecast launch. Register <span class="url">/receiver.html</span> as a Custom Web Receiver in the Google Cast console. Chrome casting, AirPlay and the TV browser work without it.</p>
+          <p id="appid-status" class="muted">Only needed for native Chromecast launch. Register <span class="url">/receiver.html</span> as a Custom Web Receiver in the Google Cast console. Chrome casting, AirPlay and the TV browser work without it.</p>
         </div>
       </div>
     </details>
+
+    <footer class="landing-foot">Made for living rooms. Works best on Wi-Fi.</footer>
   </div>
 
   <script type="module" src="/js/landing-app.js"></script>

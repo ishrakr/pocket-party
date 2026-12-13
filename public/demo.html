@@ -3,35 +3,83 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0F2350">
+  <meta name="theme-color" content="#F4F7F9">
   <title>PocketParty split-screen demo</title>
+  <link rel="preload" href="/fonts/nunito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
-<body class="split-demo-body">
-  <iframe id="tv-frame" title="TV view"></iframe>
-  <iframe id="ctrl-frame" title="Phone controller"></iframe>
+<body class="demo-body">
+  <header class="demo-top">
+    <a class="wordmark" href="/" aria-label="PocketParty home">
+      <img src="/favicon.svg" alt="" width="30" height="30">
+      <span>Pocket<b>Party</b></span>
+    </a>
+    <span class="demo-title">Split-screen demo</span>
+    <span class="demo-room">Room <strong id="demo-room-code">····</strong></span>
+    <button id="btn-demo-new" class="btn btn-line btn-sm" type="button">New room</button>
+  </header>
+
+  <main class="demo-stage">
+    <section class="demo-player" style="--seat:var(--seat-1); --i:0" aria-label="Player 1">
+      <div class="demo-tag"><span class="dot"></span>Player 1</div>
+      <div class="phone-slot">
+        <div class="phone-frame">
+          <div class="phone-screen"><iframe id="ctrl-frame-1" title="Player 1 controller"></iframe></div>
+        </div>
+      </div>
+      <dl class="key-legend">
+        <div><dt><kbd data-code="KeyW">W</kbd><kbd data-code="KeyA">A</kbd><kbd data-code="KeyS">S</kbd><kbd data-code="KeyD">D</kbd></dt><dd>Aim and spin</dd></div>
+        <div><dt><kbd class="wide" data-code="Space">Space</kbd></dt><dd>Swing or throw</dd></div>
+        <div><dt><kbd class="wide" data-code="ShiftLeft">Left Shift</kbd></dt><dd>Power shot</dd></div>
+      </dl>
+    </section>
+
+    <section class="demo-tv" aria-label="TV">
+      <div class="tv-frame">
+        <iframe id="tv-frame" title="TV view"></iframe>
+      </div>
+      <p class="demo-help">Keys work anywhere on this page. Click a phone to type a name.</p>
+    </section>
+
+    <section class="demo-player" style="--seat:var(--seat-2); --i:1" aria-label="Player 2">
+      <div class="demo-tag"><span class="dot"></span>Player 2</div>
+      <div class="phone-slot">
+        <div class="phone-frame">
+          <div class="phone-screen"><iframe id="ctrl-frame-2" title="Player 2 controller"></iframe></div>
+        </div>
+      </div>
+      <dl class="key-legend">
+        <div><dt><kbd data-code="ArrowUp">↑</kbd><kbd data-code="ArrowLeft">←</kbd><kbd data-code="ArrowDown">↓</kbd><kbd data-code="ArrowRight">→</kbd></dt><dd>Aim and spin</dd></div>
+        <div><dt><kbd class="wide" data-code="Enter">Enter</kbd></dt><dd>Swing or throw</dd></div>
+        <div><dt><kbd class="wide" data-code="ShiftRight">Right Shift</kbd></dt><dd>Power shot</dd></div>
+      </dl>
+    </section>
+  </main>
 
   <script type="module">
-    const res = await fetch('/api/rooms', { method: 'POST' });
-    const { roomCode } = await res.json();
     const tvFrame = document.getElementById('tv-frame');
-    const ctrlFrame = document.getElementById('ctrl-frame');
-    const forwardedKeys = new Set([
-      'Space', 'Enter',
-      'KeyW', 'KeyA', 'KeyS', 'KeyD',
-      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-      'ShiftLeft', 'ShiftRight'
-    ]);
+    const ctrlFrames = [document.getElementById('ctrl-frame-1'), document.getElementById('ctrl-frame-2')];
+    const roomCodeEl = document.getElementById('demo-room-code');
+    const P1_KEYS = new Set(['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft']);
+    const P2_KEYS = new Set(['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftRight']);
 
-    function forwardKeyEvent(e) {
-      if (!forwardedKeys.has(e.code)) return;
-      const tag = e.target?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') return;
-      const ctrlWin = ctrlFrame.contentWindow;
-      if (!ctrlWin) return;
-      if (e.type === 'keydown') e.preventDefault();
-      ctrlWin.dispatchEvent(new KeyboardEvent(e.type, {
+    function targetFor(code) {
+      if (P1_KEYS.has(code)) return 0;
+      if (P2_KEYS.has(code)) return 1;
+      return -1;
+    }
+
+    function showKey(e) {
+      const kbd = document.querySelector(`kbd[data-code="${e.code}"]`);
+      kbd?.classList.toggle('is-down', e.type === 'keydown');
+    }
+
+    function dispatchTo(idx, e) {
+      showKey(e);
+      const win = ctrlFrames[idx].contentWindow;
+      if (!win) return;
+      win.dispatchEvent(new KeyboardEvent(e.type, {
         code: e.code,
         key: e.key,
         shiftKey: e.shiftKey,
@@ -40,29 +88,117 @@
       }));
     }
 
-    tvFrame.addEventListener('load', () => {
-      const tvWin = tvFrame.contentWindow;
-      const tvDoc = tvFrame.contentDocument;
-      if (!tvWin || !tvDoc) return;
+    function isTyping(e) {
+      const tag = e.target?.tagName;
+      return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A';
+    }
 
-      tvDoc.addEventListener('click', (e) => {
-        if (e.target?.closest?.('#btn-start-match, #btn-rematch')) {
-          setTimeout(() => ctrlFrame.contentWindow?.focus(), 0);
-        }
-      });
+    // A keyup only follows its keydown: focus can move (e.g. Enter blurs a name field) between the two
+    const routed = new Map();
 
-      tvWin.addEventListener('keydown', forwardKeyEvent);
-      tvWin.addEventListener('keyup', forwardKeyEvent);
-    });
+    function forwardKeyEvent(e) {
+      const idx = targetFor(e.code);
+      if (idx < 0) return;
+      if (e.type === 'keyup') {
+        if (!routed.has(e.code)) return;
+        const to = routed.get(e.code);
+        routed.delete(e.code);
+        dispatchTo(to, e);
+        return;
+      }
+      if (isTyping(e)) return;
+      e.preventDefault();
+      if (!e.repeat) routed.set(e.code, idx);
+      dispatchTo(idx, e);
+    }
 
     window.addEventListener('keydown', forwardKeyEvent);
     window.addEventListener('keyup', forwardKeyEvent);
 
-    tvFrame.src = `/tv.html?room=${encodeURIComponent(roomCode)}`;
-    // Tiny stagger so TV registers first
-    setTimeout(() => {
-      ctrlFrame.src = `/controller.html?room=${encodeURIComponent(roomCode)}`;
-    }, 150);
+    tvFrame.addEventListener('load', () => {
+      const tvWin = tvFrame.contentWindow;
+      const tvDoc = tvFrame.contentDocument;
+      if (!tvWin || !tvDoc) return;
+      tvDoc.addEventListener('click', (e) => {
+        if (e.target?.closest?.('#btn-start-match, #btn-rematch')) {
+          setTimeout(() => {
+            e.target.closest('button')?.blur();
+            window.focus();
+          }, 0);
+        }
+      });
+      tvWin.addEventListener('keydown', forwardKeyEvent);
+      tvWin.addEventListener('keyup', forwardKeyEvent);
+    });
+
+    // When a phone frame has focus, real key presses meant for the other player are rerouted
+    ctrlFrames.forEach((frame, own) => {
+      frame.addEventListener('load', () => {
+        const win = frame.contentWindow;
+        if (!win) return;
+        const reroute = (e) => {
+          if (!e.isTrusted) return;
+          const idx = targetFor(e.code);
+          if (idx < 0 || idx === own) return;
+          if (e.type === 'keyup') {
+            if (!routed.has(e.code)) return;
+            e.stopImmediatePropagation();
+            const to = routed.get(e.code);
+            routed.delete(e.code);
+            dispatchTo(to, e);
+            return;
+          }
+          if (isTyping(e)) return;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          if (!e.repeat) routed.set(e.code, idx);
+          dispatchTo(idx, e);
+        };
+        win.addEventListener('keydown', reroute, true);
+        win.addEventListener('keyup', reroute, true);
+      });
+    });
+
+    const PHONE_W = 390;
+    const PHONE_H = 844;
+    const BEZEL = 10;
+    function fitPhones() {
+      const wide = window.innerWidth > 900;
+      document.querySelectorAll('.phone-slot').forEach((slot) => {
+        const frame = slot.querySelector('.phone-frame');
+        const availH = wide ? slot.clientHeight : window.innerHeight * 0.72;
+        const availW = slot.clientWidth;
+        const k = Math.max(0.3, Math.min((availH - BEZEL * 2) / PHONE_H, (availW - BEZEL * 2) / PHONE_W, 0.92));
+        frame.style.setProperty('--k', k.toFixed(4));
+        frame.style.width = `${Math.round(PHONE_W * k + BEZEL * 2)}px`;
+        frame.style.height = `${Math.round(PHONE_H * k + BEZEL * 2)}px`;
+      });
+    }
+    new ResizeObserver(fitPhones).observe(document.querySelector('.demo-stage'));
+    fitPhones();
+
+    async function startRoom() {
+      roomCodeEl.textContent = '····';
+      let roomCode = '';
+      try {
+        const res = await fetch('/api/rooms', { method: 'POST' });
+        roomCode = (await res.json()).roomCode;
+      } catch { /* the TV creates one itself */ }
+      roomCodeEl.textContent = roomCode || '····';
+      const room = encodeURIComponent(roomCode);
+      ctrlFrames.forEach((f) => { f.src = 'about:blank'; });
+      tvFrame.src = roomCode ? `/tv.html?room=${room}` : '/tv.html';
+      // Stagger so the TV registers first and seats fill in order
+      setTimeout(() => { ctrlFrames[0].src = `/controller.html?room=${room}&seat=0`; }, 150);
+      setTimeout(() => { ctrlFrames[1].src = `/controller.html?room=${room}&seat=1`; }, 400);
+    }
+
+    document.getElementById('btn-demo-new').addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      startRoom();
+    });
+
+    startRoom();
   </script>
 </body>
 </html>

@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0F2350">
+  <meta name="theme-color" content="#F4F7F9">
   <title>PocketParty TV</title>
-  <link rel="preload" href="/fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/nunito.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/css/styles.css">
 </head>
@@ -13,8 +13,12 @@
   <canvas id="court-canvas" aria-label="Game view"></canvas>
 
   <div class="tv-toolbar">
+    <span id="cast-badge" class="cast-chip hidden"></span>
     <button id="btn-lobby-back" class="icon-btn hidden" title="Back to lobby" aria-label="Back to lobby">
       <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-back"/></svg>
+    </button>
+    <button id="btn-layout" class="icon-btn" title="Split screen" aria-label="Split screen" aria-pressed="false">
+      <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-split"/></svg>
     </button>
     <button id="btn-sound" class="icon-btn" title="Mute" aria-label="Mute" aria-pressed="false">
       <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-volume"/></svg>
@@ -22,19 +26,24 @@
     <button id="btn-fullscreen" class="icon-btn" title="Full screen" aria-label="Full screen">
       <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-maximize"/></svg>
     </button>
-    <span id="cast-badge" class="cast-chip hidden"></span>
   </div>
 
-  <div id="lobby-overlay" class="tv-overlay">
+  <div id="lobby-overlay" class="tv-overlay lobby-overlay">
+    <div class="bubbles" aria-hidden="true"><i style="--x:6%;--s:1.6;--t:28s;--d:-11s"></i><i style="--x:18%;--s:2.6;--t:25s;--d:-16s"></i><i style="--x:29%;--s:2.7;--t:27s;--d:-14s"></i><i style="--x:37%;--s:2.5;--t:22s;--d:-20s"></i><i style="--x:51%;--s:1.9;--t:24s;--d:-3s"></i><i style="--x:60%;--s:3;--t:20s;--d:-1s"></i><i style="--x:75%;--s:2.9;--t:16s;--d:-8s"></i><i style="--x:82%;--s:3.4;--t:19s;--d:-15s"></i><i style="--x:94%;--s:4.1;--t:23s;--d:-8s"></i><b style="--x:78%;--y:20%;--d:-1.4s"></b><b style="--x:43%;--y:71%;--d:-2.3s"></b><b style="--x:15%;--y:19%;--d:-1.9s"></b><b style="--x:29%;--y:86%;--d:-2s"></b><b style="--x:64%;--y:6%;--d:-0.2s"></b></div>
+
     <div class="lobby">
       <aside class="lobby-join">
-        <div class="label">Scan to join</div>
+        <div class="join-title">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-phone"/></svg>
+          Scan to join
+        </div>
         <div class="qr-frame">
           <canvas id="qr-canvas" width="210" height="210" aria-label="QR code to join this room"></canvas>
         </div>
-        <div class="label">or enter code</div>
+        <div class="label">Room code</div>
         <div id="room-code-display" class="room-code">····</div>
         <div id="join-url-display" class="join-url">Connecting…</div>
+        <div id="screen-link" class="screen-link"></div>
         <button id="btn-open-ctrl" class="link-btn" type="button">Open a controller on this computer</button>
       </aside>
 
@@ -58,6 +67,7 @@
         </div>
 
         <div id="seats-grid" class="lineup"></div>
+        <p id="lobby-hint" class="lobby-hint"></p>
 
         <div class="settings-row">
           <div class="field" id="mode-field">
@@ -94,25 +104,32 @@
         </div>
 
         <footer class="lobby-foot">
-          <button id="btn-start-match" class="btn btn-ball">Start match</button>
+          <button id="btn-start-match" class="btn btn-primary btn-lg btn-start">
+            <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-play"/></svg>
+            Start match
+          </button>
           <span class="hint">Anyone in the room can start from their phone too.</span>
         </footer>
       </section>
     </div>
   </div>
 
-  <div id="summary-overlay" class="tv-overlay hidden">
+  <div id="summary-overlay" class="tv-overlay summary-overlay hidden">
+    <div class="confetti" aria-hidden="true"><i style="--x:49%;--dx:1em;--d:0.28s;--t:3.29s;--r:-41deg;--c:var(--seat-1)"></i><i style="--x:51%;--dx:-7em;--d:2.11s;--t:3.98s;--r:-64deg;--c:var(--seat-2)"></i><i style="--x:28%;--dx:5em;--d:1.58s;--t:2.95s;--r:-1deg;--c:var(--seat-3)"></i><i style="--x:24%;--dx:3em;--d:0.38s;--t:3.92s;--r:-9deg;--c:var(--seat-4)"></i><i style="--x:18%;--dx:-7em;--d:2.25s;--t:4.74s;--r:-273deg;--c:var(--gold)"></i><i style="--x:44%;--dx:7em;--d:0.45s;--t:3.64s;--r:36deg;--c:var(--cyan)"></i><i style="--x:67%;--dx:-4em;--d:0.41s;--t:4.77s;--r:-39deg;--c:var(--seat-1)"></i><i style="--x:23%;--dx:1em;--d:0.79s;--t:3.11s;--r:196deg;--c:var(--seat-2)"></i><i style="--x:35%;--dx:-2em;--d:0.19s;--t:4.65s;--r:-188deg;--c:var(--seat-3)"></i><i style="--x:88%;--dx:0em;--d:0.57s;--t:4.01s;--r:-71deg;--c:var(--seat-4)"></i><i style="--x:76%;--dx:2em;--d:0.33s;--t:3.25s;--r:-36deg;--c:var(--gold)"></i><i style="--x:9%;--dx:-7em;--d:0.99s;--t:4.16s;--r:106deg;--c:var(--cyan)"></i><i style="--x:96%;--dx:-3em;--d:1.05s;--t:3.79s;--r:-44deg;--c:var(--seat-1)"></i><i style="--x:84%;--dx:-1em;--d:1.05s;--t:3.33s;--r:-190deg;--c:var(--seat-2)"></i><i style="--x:74%;--dx:-6em;--d:0.65s;--t:4.33s;--r:258deg;--c:var(--seat-3)"></i><i style="--x:97%;--dx:7em;--d:2.06s;--t:4.29s;--r:101deg;--c:var(--seat-4)"></i><i style="--x:55%;--dx:-8em;--d:0.78s;--t:3.51s;--r:-205deg;--c:var(--gold)"></i><i style="--x:39%;--dx:3em;--d:1.77s;--t:3.33s;--r:329deg;--c:var(--cyan)"></i><i style="--x:1%;--dx:-2em;--d:1.41s;--t:3.68s;--r:-296deg;--c:var(--seat-1)"></i><i style="--x:99%;--dx:-1em;--d:2.09s;--t:3.97s;--r:-22deg;--c:var(--seat-2)"></i><i style="--x:13%;--dx:5em;--d:2.15s;--t:3.33s;--r:-342deg;--c:var(--seat-3)"></i><i style="--x:15%;--dx:3em;--d:1.67s;--t:4.12s;--r:266deg;--c:var(--seat-4)"></i><i style="--x:23%;--dx:5em;--d:0.4s;--t:2.87s;--r:-301deg;--c:var(--gold)"></i><i style="--x:2%;--dx:1em;--d:1.99s;--t:4.49s;--r:-255deg;--c:var(--cyan)"></i><i style="--x:49%;--dx:-7em;--d:0.67s;--t:3.78s;--r:-314deg;--c:var(--seat-1)"></i><i style="--x:36%;--dx:-4em;--d:0.71s;--t:4.38s;--r:-262deg;--c:var(--seat-2)"></i><i style="--x:16%;--dx:-8em;--d:1.5s;--t:2.97s;--r:-70deg;--c:var(--seat-3)"></i><i style="--x:11%;--dx:0em;--d:1s;--t:2.82s;--r:185deg;--c:var(--seat-4)"></i><i style="--x:45%;--dx:4em;--d:0.81s;--t:4.66s;--r:156deg;--c:var(--gold)"></i><i style="--x:64%;--dx:-4em;--d:0.86s;--t:2.95s;--r:274deg;--c:var(--cyan)"></i><i style="--x:8%;--dx:-7em;--d:0.45s;--t:3.41s;--r:-339deg;--c:var(--seat-1)"></i><i style="--x:60%;--dx:-1em;--d:0.91s;--t:3.88s;--r:292deg;--c:var(--seat-2)"></i><i style="--x:53%;--dx:-1em;--d:0.29s;--t:4.6s;--r:117deg;--c:var(--seat-3)"></i><i style="--x:70%;--dx:7em;--d:1.63s;--t:3.72s;--r:336deg;--c:var(--seat-4)"></i><i style="--x:89%;--dx:-1em;--d:1.19s;--t:4.21s;--r:207deg;--c:var(--gold)"></i><i style="--x:91%;--dx:1em;--d:2.38s;--t:4.07s;--r:237deg;--c:var(--cyan)"></i></div>
+
+    <div id="celebrate-banner" class="celebrate-banner" aria-live="polite"></div>
     <div class="summary">
       <div id="summary-kicker" class="summary-kicker">Match over</div>
       <h1 id="summary-title" class="display">Blue wins</h1>
       <div id="summary-score" class="summary-score"></div>
+      <div id="summary-podium" class="podium"></div>
       <table class="stats-table">
         <thead id="summary-stats-head"></thead>
         <tbody id="summary-stats-body"></tbody>
       </table>
       <div class="summary-actions">
-        <button id="btn-rematch" class="btn btn-ball">Rematch</button>
-        <button id="btn-return-lobby" class="btn btn-line">Change players</button>
+        <button id="btn-rematch" class="btn btn-primary btn-lg">Rematch</button>
+        <button id="btn-return-lobby" class="btn btn-line btn-lg">Change players</button>
       </div>
     </div>
   </div>

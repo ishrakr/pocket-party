@@ -221,3 +221,180 @@ describe('TennisEngine physics, serves, scoring, and AI', () => {
     assert.equal(engine._isLetReplay, false);
   });
 });
+
+function rallyEngine(events = []) {
+  const engine = new TennisEngine({ onEvent: (e) => events.push(e) });
+  engine.setSeatPlayer(0, { isHuman: true, clientId: 'p1', name: 'Alice' });
+  engine.setSeatPlayer(1, { isHuman: true, clientId: 'p2', name: 'Bob' });
+  engine.startMatch();
+  engine.phase = PHASE.RALLY;
+  engine.isServeBall = false;
+  engine.lastHitterSeat = 1;
+  engine.lastHitterTeam = TEAMS.RED;
+  engine.ball.inPlay = true;
+  engine.ball.bounces = 1;
+  return engine;
+}
+
+function placeBallNear(engine, player, dx, dz, y = 1.0) {
+  engine.ball.x = player.x + dx;
+  engine.ball.z = player.z + dz;
+  engine.ball.y = y;
+  engine.ball.vx = 0;
+  engine.ball.vy = 0;
+  engine.ball.vz = 0;
+}
+
+describe('TennisEngine strike cue and point-over guards', () => {
+  it('lights the strike cue exactly where a swing would connect', () => {
+    const engine = rallyEngine();
+    const blue = engine.players[0];
+
+    // Sweep a grid around the player: cue and real hit must always agree
+    for (let dx = -3.6; dx <= 3.6; dx += 0.3) {
+      for (let dz = -3.8; dz <= 3.8; dz += 0.3) {
+        for (const y of [0.5, 2.0, 3.8, 4.2]) {
+          const probe = rallyEngine();
+          const p = probe.players[0];
+          placeBallNear(probe, p, dx, dz, y);
+          const cue = probe.getSnapshot().players[0].inStrikeZone;
+          const connected = probe._tryExecuteRallyHit(p, { power: 0.7, spin: 0, aim: 0, elevation: 'flat' });
+          assert.equal(cue, connected, `cue ${cue} vs hit ${connected} at dx=${dx.toFixed(1)} dz=${dz.toFixed(1)} y=${y}`);
+        }
+      }
+    }
+    assert.ok(blue);
+  });
+
+  it('does not cue or hit the ball on the wrong side, on cooldown, or after your own hit', () => {
+    const engine = rallyEngine();
+    const blue = engine.players[0];
+    placeBallNear(engine, blue, 0.3, -0.2);
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, true);
+
+    blue.hitCooldown = 0.2;
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, false);
+    assert.equal(engine._tryExecuteRallyHit(blue, { power: 0.7, spin: 0, aim: 0 }), false);
+    blue.hitCooldown = 0;
+
+    engine.lastHitterTeam = TEAMS.BLUE;
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, false);
+    engine.lastHitterTeam = TEAMS.RED;
+
+    engine.ball.z = -3;
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, false);
+  });
+
+  it('does not cue an unbounced serve return, nor inactive or out-of-play players', () => {
+    const engine = rallyEngine();
+    const blue = engine.players[0];
+    placeBallNear(engine, blue, 0.2, -0.3);
+    engine.isServeBall = true;
+    engine.ball.bounces = 0;
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, false);
+    engine.ball.bounces = 1;
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, true);
+
+    engine.ball.inPlay = false;
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, false);
+    engine.ball.inPlay = true;
+
+    engine.players[2].active = false;
+    assert.equal(engine.getSnapshot().players[2].inStrikeZone, false);
+  });
+
+  it('never cues or lets a buffered swing hit once the point is resolved', () => {
+    const events = [];
+    const engine = rallyEngine(events);
+    const blue = engine.players[0];
+    placeBallNear(engine, blue, 4.5, 6.0, 1.0);
+    // Buffer an early swing the ball has not reached yet
+    assert.equal(engine.handleSwing(0, { power: 0.8 }), true);
+    assert.ok(blue.pendingSwing, 'early swing is buffered');
+
+    // Point is decided (ball double bounced) and the ball drifts into reach
+    engine._awardPoint(TEAMS.RED, 'POINT!', 'winner');
+    assert.equal(engine.phase, PHASE.POINT_OVER);
+    placeBallNear(engine, blue, 0.2, -0.2);
+    assert.equal(engine.getSnapshot().players[0].inStrikeZone, false);
+    assert.equal(engine._tryExecuteRallyHit(blue, { power: 0.8, spin: 0, aim: 0 }), false);
+
+    const hitsBefore = events.filter((e) => e.type === 'ball_hit').length;
+    advance(engine, 1);
+    assert.equal(events.filter((e) => e.type === 'ball_hit').length, hitsBefore, 'no hit after the point');
+    assert.equal(engine.rallyCount, 0);
+    assert.equal(engine.points[TEAMS.RED], 1);
+  });
+
+  it('drops buffered swings when the ball step itself ends the point', () => {
+    const events = [];
+    const engine = rallyEngine(events);
+    const blue = engine.players[0];
+    blue.pendingSwing = { power: 0.9, spin: 0, aim: 0, elevation: 'flat', side: 'auto', expiresAt: engine.clock + 5 };
+    // Ball already bounced twice territory: second bounce awards the point this very tick
+    engine.ball.bounces = 1;
+    engine.ball.x = blue.x;
+    engine.ball.z = blue.z;
+    engine.ball.y = 0.04;
+    engine.ball.vx = 0;
+    engine.ball.vz = 0;
+    engine.ball.vy = -3;
+    engine.lastHitterTeam = TEAMS.RED;
+    engine.tick(1 / 60);
+    assert.equal(engine.phase, PHASE.POINT_OVER);
+    assert.equal(blue.pendingSwing, null);
+    assert.ok(!events.some((e) => e.type === 'ball_hit'));
+  });
+
+  it('keeps live singles as singles: a late human cannot flip the mode to doubles', () => {
+    const engine = new TennisEngine({ mode: MATCH_MODES.SINGLES });
+    engine.setSeatPlayer(0, { isHuman: true, clientId: 'a' });
+    engine.setSeatPlayer(1, { isHuman: true, clientId: 'b' });
+    engine.startMatch();
+    assert.equal(engine.canSeat(2), false);
+    assert.equal(engine.canSeat(3), false);
+    assert.equal(engine.canSeat(0), true);
+
+    engine.setSeatPlayer(2, { isHuman: true, clientId: 'late' });
+    assert.equal(engine.mode, MATCH_MODES.SINGLES);
+    assert.equal(engine.players[2].active, false);
+
+    engine.setConfig({ mode: MATCH_MODES.DOUBLES });
+    assert.equal(engine.mode, MATCH_MODES.SINGLES, 'config is locked while live');
+
+    // Between matches it is fine again
+    engine.returnToLobby();
+    engine.setSeatPlayer(2, { isHuman: true, clientId: 'late' });
+    assert.equal(engine.mode, MATCH_MODES.DOUBLES);
+    assert.equal(engine.players[2].active, true);
+  });
+
+  it('keeps doubles seats joinable mid-match and rejects invalid seats and malformed input', () => {
+    const engine = new TennisEngine({ mode: MATCH_MODES.DOUBLES });
+    engine.setSeatPlayer(0, { isHuman: true, clientId: 'a' });
+    engine.startMatch();
+    assert.equal(engine.canSeat(3), true);
+    assert.equal(engine.canSeat(4), false);
+    assert.equal(engine.canSeat(-1), false);
+    assert.equal(engine.canSeat('2'), false);
+
+    assert.doesNotThrow(() => {
+      engine.setSeatPlayer(7, { isHuman: true });
+      engine.setSeatPlayer(-2, { isHuman: true });
+      engine.setSeatPlayer('x', null);
+      engine.handlePose(0, { pitch: 'a', roll: {}, yaw: Infinity });
+      engine.handlePose(12, { pitch: 1 });
+      engine.handleMoveNudge(0, 'far');
+      engine.handleMoveNudge(null, 1);
+    });
+    assert.equal(engine.handleSwing(9, { power: 1 }), false);
+    assert.equal(engine.handleSwing(0, null), true);
+    assert.equal(engine.phase, PHASE.SERVE_TOSS);
+    assert.equal(engine.handleToss(5), false);
+    engine.handleSwing(0, { power: 'huge', spin: NaN, aim: {}, elevation: 'bogus', side: 42 });
+    assert.ok(Number.isFinite(engine.players[0].swingPower));
+    assert.ok(['forehand', 'backhand'].includes(engine.players[0].swingSide) || engine.players[0].swingSide === 'serve');
+    advance(engine, 1);
+    assert.ok(Number.isFinite(engine.ball.x) && Number.isFinite(engine.ball.y) && Number.isFinite(engine.ball.z));
+  });
+});
