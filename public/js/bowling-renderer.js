@@ -1,6 +1,6 @@
 // 3D-projected Party Bowling alley, shared by the TV and AirPlay views.
 import { BOWLING_LANE, BOWLING_PHASE, clamp, predictBowlingPath } from '../../shared/protocol.js';
-import { HUD, Perspective, drawCallout, drawPrompt, drawRadar, drawRoomCode, ease, fillPanel, roundRect, setFont } from './hud-theme.js';
+import { HUD, Perspective, drawCallout, drawCountdown, drawPrompt, drawRadar, drawRoomCode, ease, fillPanel, roundRect, setFont } from './hud-theme.js';
 import { drawHand, drawMii, tone } from './mii.js';
 
 const { HALF_WIDTH, GUTTER_WIDTH, LENGTH, HEADPIN_Z, PIN_RADIUS, PIN_HEIGHT, BALL_RADIUS } = BOWLING_LANE;
@@ -727,7 +727,7 @@ export class BowlingRenderer {
     }
     drawRoomCode(ctx, W, H, s, this.roomCode);
     const bowler = this._bowler;
-    if (st.phase === AIMING && bowler) {
+    if (st.phase === AIMING && bowler && !st.countdown) {
       const color = HUD.seat[bowler.seat];
       if (this.pov === bowler.seat) {
         this._drawYourTurn(ctx, W, H, s, color, bowler.isHuman);
@@ -736,6 +736,7 @@ export class BowlingRenderer {
       }
     }
     drawCallout(ctx, W, H, s, st.callout, st.clock);
+    drawCountdown(ctx, W, H, st, this.reducedMotion, this.pov);
   }
 
   _drawYourTurn(ctx, W, H, s, color, isHuman) {

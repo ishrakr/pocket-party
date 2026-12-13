@@ -2,6 +2,7 @@
 import {
   MSG,
   PHASE,
+  BOWLING_PHASE,
   GAMES,
   GAME_IDS,
   SEAT_DEFS,
@@ -14,6 +15,7 @@ import {
 
 // Rooms nobody ever joined (or everyone left) are dropped after this long.
 const EMPTY_ROOM_TTL_MS = 90000;
+const PLAY_INPUTS = new Set([MSG.TOSS, MSG.SWING, MSG.BOWL_THROW, MSG.BOWL_AIM, MSG.POSE, MSG.MOVE_NUDGE]);
 
 const isSeatIndex = (seat) => Number.isInteger(seat) && seat >= 0 && seat < SEAT_DEFS.length;
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -52,6 +54,9 @@ export class GameRoom {
 
     this.gameId = GAMES.TENNIS.id;
     this.engine = this._createEngine(this.gameId);
+    this.countdown = null;
+    this.goTime = 0;
+    this.starting = false;
 
     this._lastTick = Date.now();
     this._broadcastCounter = 0;
@@ -96,7 +101,7 @@ export class GameRoom {
     const dt = Math.min((now - this._lastTick) / 1000, 0.05);
     this._lastTick = now;
 
-    this.engine.tick(dt);
+    this._advance(dt);
     this._broadcastCounter++;
 
     // Broadcast live game state at 30Hz during match, 5Hz during lobby
@@ -106,7 +111,59 @@ export class GameRoom {
     }
   }
 
+  // Keep the warm-up on the room clock so late displays join on the same beat.
+  _advance(dt) {
+    if (this.countdown) {
+      this.countdown.remaining -= dt;
+      if (this.countdown.remaining <= 0) {
+        this.countdown = null;
+        this.goTime = 0.55;
+      }
+      return;
+    }
+    this.goTime = Math.max(0, this.goTime - dt);
+    this.engine.tick(dt * this._playbackRate());
+  }
+
+  _playbackRate() {
+    if (this.countdown) return 0;
+    switch (this.engine.phase) {
+      case PHASE.SERVE_TOSS: return 0.75;
+      case PHASE.RALLY: return 0.72;
+      case PHASE.SERVE_READY: return 0.65;
+      case BOWLING_PHASE.AIMING: return 0.55;
+      default: return 1;
+    }
+  }
+
   _handleEngineEvent(evt) {
+    if (evt.type === 'match_start') {
+      this.starting = true;
+    } else if (evt.type === 'serve_ready' || evt.type === 'turn_ready') {
+      this.goTime = 0;
+      const bowling = evt.type === 'turn_ready';
+      const duration = this.starting ? 3 : 2;
+      // Give each roll its own result before asking the next bowler to aim.
+      const result = bowling && !this.starting ? this.rollResult : null;
+      this.countdown = {
+        kind: this.starting ? 'start' : bowling ? 'turn' : 'serve',
+        seat: bowling ? evt.seat : evt.serverSeat,
+        duration,
+        remaining: duration + (result ? 1.6 : 0),
+        result
+      };
+      this.engine.lastCallout = null;
+      this.starting = false;
+      this.rollResult = null;
+    } else if (evt.type === 'roll_over') {
+      this.rollResult = {
+        seat: evt.seat,
+        text: this.engine.lastCallout.text.replace(/[\p{Extended_Pictographic}\uFE0F]/gu, '').trim()
+      };
+    } else if (evt.type === 'match_over') {
+      this.countdown = null;
+      this.rollResult = null;
+    }
     // Forward game event to all displays and controllers (for sound & animations)
     this._broadcastAll({ type: MSG.GAME_EVENT, event: evt });
 
@@ -346,6 +403,7 @@ export class GameRoom {
 
   handleMessage(ws, msg) {
     if (!isPlainObject(msg) || typeof msg.type !== 'string') return;
+    if (this.countdown && PLAY_INPUTS.has(msg.type)) return;
     const ctrl = this.controllers.get(ws.id);
 
     switch (msg.type) {
@@ -370,6 +428,7 @@ export class GameRoom {
         this.broadcastGameState();
         break;
       case MSG.RETURN_LOBBY:
+        this.countdown = null;
         this.engine.returnToLobby();
         this.broadcastRoomState();
         this.broadcastGameState();
@@ -448,7 +507,11 @@ export class GameRoom {
   }
 
   broadcastGameState() {
-    this._broadcastAll({ type: MSG.GAME_STATE, state: this.engine.getSnapshot() });
+    const state = this.engine.getSnapshot();
+    state.countdown = this.countdown;
+    state.goTime = state.phase === PHASE.SERVE_READY || state.phase === BOWLING_PHASE.AIMING ? this.goTime : 0;
+    state.playbackRate = this._playbackRate();
+    this._broadcastAll({ type: MSG.GAME_STATE, state });
   }
 
   _broadcastAll(payload) {

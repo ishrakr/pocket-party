@@ -98,6 +98,71 @@ export function fillPill(ctx, x, y, w, h, color) {
   ctx.fill();
 }
 
+// Draw one shared cue above all viewports, including captured AirPlay frames.
+export function drawCountdown(ctx, W, H, state, reduced, pov) {
+  const cue = state.countdown;
+  if (!cue && !state.goTime) return;
+  const result = cue && cue.remaining > cue.duration ? cue.result : null;
+  const seat = result?.seat ?? cue?.seat ?? state.serverSeat ?? state.activeSeat;
+  const player = state.players[seat];
+  const mine = pov === seat;
+  const color = HUD.seat[seat];
+  const s = Math.min(W / 680, H / 500);
+  ctx.save();
+  if (cue) {
+    ctx.fillStyle = 'rgba(12, 38, 57, .35)';
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.translate(W / 2, H * (cue ? 0.5 : 0.32));
+  ctx.scale(s, s);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (!cue) {
+    if (!reduced) ctx.globalAlpha = Math.min(1, state.goTime * 5);
+    fillPanel(ctx, -72, -27, 144, 54, 1, color);
+    setFont(ctx, 900, 35);
+    ctx.fillStyle = HUD.ink;
+    ctx.fillText('Go!', 0, 1);
+    ctx.restore();
+    return;
+  }
+  if (result) {
+    fillPanel(ctx, -212, -61, 424, 122, 1, color);
+    setFont(ctx, 800, 24);
+    ctx.fillStyle = HUD.ink;
+    ctx.fillText(mine ? 'Your roll' : player.name, 0, -27, 370);
+    setFont(ctx, 900, 44);
+    ctx.fillText(result.text, 0, 18, 370);
+  } else {
+    const beat = Math.ceil(cue.remaining);
+    const elapsed = beat - cue.remaining;
+    const bowling = state.gameId === 'bowling';
+    const action = bowling ? 'bowl' : 'serve';
+    const label = mine ? (bowling ? 'Your turn' : 'Your serve') : `${player.name} to ${action}`;
+    fillPanel(ctx, -196, 61, 392, 62, 1, color);
+    ctx.fillStyle = HUD.ink;
+    setFont(ctx, 900, 30);
+    ctx.fillText(label, 0, 93, 346);
+    ctx.translate(0, -36);
+    const pulse = reduced ? 1 : 0.9 + ease.outBack(elapsed / 0.32) * 0.1;
+    ctx.scale(pulse, pulse);
+    ctx.beginPath();
+    ctx.arc(0, 0, 83, 0, Math.PI * 2);
+    ctx.fillStyle = HUD.white;
+    ctx.fill();
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(0, 0, 73, -Math.PI / 2, Math.PI * (1.5 - (reduced ? 0 : 2 * elapsed)));
+    ctx.stroke();
+    setFont(ctx, 900, 102);
+    ctx.fillStyle = HUD.ink;
+    ctx.fillText(String(beat), 0, 5);
+  }
+  ctx.restore();
+}
+
 export function drawRoomCode(ctx, W, H, s, code) {
   if (!code) return;
   const w = 128 * s;

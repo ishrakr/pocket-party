@@ -497,6 +497,7 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
 
 socket.on(MSG.GAME_STATE, ({ state }) => {
   currentGameState = state;
+  audio.countdown(state);
   if (state.gameId) ensureRendererForGame(state.gameId);
   renderer.updateState(state);
   notePhase(state.phase);

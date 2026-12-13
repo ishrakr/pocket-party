@@ -665,6 +665,17 @@
   transition: box-shadow 0.25s;
 }
 .pad.is-dragging { cursor: grabbing; }
+.pad-countdown {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+}
+.pad[data-waiting='true'] { cursor: default; }
+.pad[data-waiting='true'] :is(.pad-float, .pad-hint, .shot-bubble) { visibility: hidden; }
+#bowling-controls-group[inert] { opacity: 0.5; }
 
 .pad-canvas {
   position: absolute;
@@ -1004,12 +1015,19 @@
   100% { transform: none; }
 }
 .a-btn:disabled { filter: grayscale(0.85) brightness(1.05); opacity: 0.7; box-shadow: 0 4px 0 #9AA5AF, 0 8px 14px rgba(59, 70, 80, 0.18); }
-.pad.is-ready ~ .action-row .a-btn:not(:disabled) { animation: a-ready 1s ease-in-out infinite; }
-@keyframes a-ready {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.06); }
+.pad.is-ready ~ .action-row .a-btn:not(:disabled)::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border: 3px solid var(--me);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: a-ready 1.6s ease-out infinite;
 }
-.pad.is-ready ~ .action-row .a-btn.is-hit { animation: a-hit 0.4s var(--k-bounce); }
+@keyframes a-ready {
+  from { opacity: 0.65; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.17); }
+}
 
 /* ---------- Match over ---------- */
 .ctrl-over { align-items: center; text-align: center; padding-top: 10px; }

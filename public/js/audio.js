@@ -153,6 +153,25 @@ export class TennisAudio {
     osc.stop(t + 0.08);
   }
 
+  countdown(state) {
+    const cue = state.countdown;
+    const beat = cue && cue.remaining <= cue.duration ? Math.ceil(cue.remaining) : null;
+    const go = state.goTime > 0 && this.lastBeat === 1;
+    const tick = beat && beat !== this.lastBeat;
+    this.lastBeat = beat;
+    if ((!tick && !go) || this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    const t = this.ctx.currentTime;
+    const chime = this.ctx.createOscillator();
+    const volume = this.ctx.createGain();
+    chime.frequency.value = go ? 880 : 440;
+    volume.gain.setValueAtTime(0, t);
+    volume.gain.linearRampToValueAtTime(0.12, t + 0.008);
+    volume.gain.exponentialRampToValueAtTime(0.001, t + (go ? 0.32 : 0.16));
+    chime.connect(volume).connect(this.masterGain);
+    chime.start(t);
+    chime.stop(t + 0.34);
+  }
+
   playToss() {
     if (this.muted || !this.ctx) return;
     const t = this.ctx.currentTime;

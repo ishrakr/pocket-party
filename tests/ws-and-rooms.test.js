@@ -144,6 +144,8 @@ describe('HTTP/HTTPS Server, RFC 6455 WebSockets & 4-Player Multiplayer Rooms', 
     phones[0].sendJSON({ type: MSG.START_MATCH });
     const readyState = await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === PHASE.SERVE_READY);
     assert.equal(readyState.state.serverSeat, 0);
+    assert.equal(readyState.state.countdown.duration, 3);
+    await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === PHASE.SERVE_READY && !m.state.countdown, 6000);
 
     phones[0].sendJSON({ type: MSG.TOSS });
     const haptic = await phones[0].waitFor((m) => m.type === MSG.HAPTIC && m.pattern === 'toss');
@@ -231,6 +233,8 @@ describe('HTTP/HTTPS Server, RFC 6455 WebSockets & 4-Player Multiplayer Rooms', 
     p1.sendJSON({ type: MSG.START_MATCH });
     const aimingState = await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.gameId === GAMES.BOWLING.id && m.state.phase === BOWLING_PHASE.AIMING);
     assert.equal(aimingState.state.activeSeat, 0);
+    assert.equal(aimingState.state.countdown.kind, 'start');
+    await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === BOWLING_PHASE.AIMING && !m.state.countdown, 6000);
 
     p1.sendJSON({ type: MSG.BOWL_AIM, laneX: -0.15, aimAngle: 0.04, spin: 0.25 });
     const aimedState = await tv.waitFor((m) => m.type === MSG.GAME_STATE && Math.abs(m.state.aimX - (-0.15)) < 0.01);
@@ -263,7 +267,7 @@ describe('HTTP/HTTPS Server, RFC 6455 WebSockets & 4-Player Multiplayer Rooms', 
     await tv.waitFor((m) => m.type === MSG.ROOM_STATE && m.room.gameId === GAMES.BOWLING.id && m.room.playerCount === 3);
     phones[0].sendJSON({ type: MSG.UPDATE_CONFIG, config: { format: 'quick_3' } });
     phones[0].sendJSON({ type: MSG.START_MATCH });
-    await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === BOWLING_PHASE.AIMING);
+    await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === BOWLING_PHASE.AIMING && !m.state.countdown, 6000);
 
     phones[0].sendJSON({ type: MSG.BOWL_THROW, power: 0.8 });
     await tv.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === BOWLING_PHASE.ROLLING);
@@ -465,6 +469,38 @@ describe('Room lifecycle and seat guards (no network)', () => {
     sockets.forEach((s) => room.removeClient(s));
     await new Promise((r) => setTimeout(r, 120));
     assert.equal(m.getRoom('FULL'), null);
+  });
+
+  it('freezes play during countdowns and cancels them on return to lobby', () => {
+    const room = manager({}).createRoom('TIME');
+    const phone = fakeSocket('phone');
+    room.addController(phone);
+    room.handleMessage(phone, { type: MSG.START_MATCH });
+    const clock = room.engine.clock;
+    room._advance(2.5);
+    room.handleMessage(phone, { type: MSG.TOSS });
+    assert.equal(room.engine.phase, PHASE.SERVE_READY);
+    assert.equal(room.engine.clock, clock);
+    assert.equal(room.countdown.remaining, 0.5);
+    room._advance(0.5);
+    room.handleMessage(phone, { type: MSG.TOSS });
+    assert.equal(room.engine.phase, PHASE.SERVE_TOSS);
+    room.engine._awardPoint(0, 'Point', 'winner');
+    for (let i = 0; i < 45; i++) room._advance(0.05);
+    assert.equal(room.countdown.kind, 'serve');
+    room.handleMessage(phone, { type: MSG.RETURN_LOBBY });
+    assert.equal(room.countdown, null);
+    room.selectGame(GAMES.BOWLING.id);
+    room.handleMessage(phone, { type: MSG.START_MATCH });
+    room.handleMessage(phone, { type: MSG.BOWL_THROW });
+    assert.equal(room.engine.phase, BOWLING_PHASE.AIMING);
+    room._advance(3);
+    room.handleMessage(phone, { type: MSG.BOWL_THROW });
+    assert.equal(room.engine.phase, BOWLING_PHASE.ROLLING);
+    for (let i = 0; i < 150 && !room.countdown; i++) room._advance(0.05);
+    assert.equal(room.countdown.kind, 'turn');
+    assert.equal(room.countdown.result.seat, 0);
+    assert.ok(room.countdown.remaining > room.countdown.duration);
   });
 
   it('rejects invalid seat selections and keeps seats unique', () => {

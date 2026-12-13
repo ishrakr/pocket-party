@@ -5,7 +5,7 @@
 // AirPlay canvas capture (the HUD is painted into the canvas).
 import { COURT, PHASE, SHOT_TYPES, TEAMS, clamp } from '../../shared/protocol.js';
 import {
-  HUD, Perspective, drawCallout, drawPrompt, drawRadar, drawRoomCode, ease,
+  HUD, Perspective, drawCallout, drawCountdown, drawPrompt, drawRadar, drawRoomCode, ease,
   fillPanel, fillPill, paintSplitBackdrop, roundRect, setFont, splitRects
 } from './hud-theme.js';
 import { drawTennisPlayer } from './tennis-player.js';
@@ -381,7 +381,7 @@ export class CourtRenderer {
       this._disp = null;
       return null;
     }
-    const age = Math.min(this._stateAge, 0.12);
+    const age = Math.min(this._stateAge, 0.12) * (st.playbackRate ?? 1);
     const decay = Math.exp(-dt * 14);
     const d = this._disp || (this._disp = { ball: {}, players: this._dispPlayers });
     for (const key in st) {
@@ -1491,7 +1491,7 @@ export class CourtRenderer {
   }
 
   _promptFor(st, slot) {
-    if (st.phase !== PHASE.SERVE_READY) return null;
+    if (st.phase !== PHASE.SERVE_READY || st.countdown) return null;
     const srv = this._bySeat[st.serverSeat];
     if (!srv?.isHuman) return null;
     if (slot.kind === 'player') return slot.seat === srv.seat ? 'Flick up to toss your serve' : null;
@@ -1555,6 +1555,7 @@ export class CourtRenderer {
       this._drawCluster(ctx, this._clusterRect, s, st);
     }
     drawCallout(ctx, W, H, s, st.callout, st.clock, this.reducedMotion);
+    drawCountdown(ctx, W, H, st, this.reducedMotion, this.pov);
   }
 
   _teamName(st, team) {

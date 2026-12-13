@@ -9,6 +9,7 @@ import { CourtRenderer } from '/js/court-renderer.js';
 import { BowlingRenderer } from '/js/bowling-renderer.js';
 import { TennisAudio } from '/js/audio.js';
 import { miiSVG } from '/js/mii.js';
+import { drawCountdown } from '/js/hud-theme.js';
 
 const params = new URLSearchParams(window.location.search);
 let roomCode = (params.get('room') || '').toUpperCase().trim();
@@ -83,6 +84,7 @@ const ctrlPtsRed = $('ctrl-pts-red');
 const ctrlTeamBlue = $('ctrl-team-blue');
 const ctrlTeamRed = $('ctrl-team-red');
 const ctrlPrompt = $('ctrl-prompt');
+const countdownCanvas = $('pad-countdown');
 const racketPad = $('racket-pad');
 const padCanvas = $('pad-canvas');
 const padRing = $('pad-ring');
@@ -459,6 +461,7 @@ const motion = new PhoneMotionController({
   onToss: () => triggerToss(),
   onSwing: (swing) => triggerSwing(swing),
   onPose: (pose) => {
+    if (currentState?.countdown) return;
     if (joined) socket.send({ type: MSG.POSE, pose });
     if (swipeStart) return;
     const deg = clamp(pose.roll * 45, -45, 45);
@@ -524,6 +527,7 @@ function pulseMeter(power) {
 
 // --- Swing / toss dispatch ---
 function triggerToss() {
+  if (!joined || currentState?.countdown || currentState?.phase !== PHASE.SERVE_READY) return;
   audio.unlock();
   if (phoneSoundEnabled) audio.playToss();
   motion.vibrate('toss');
@@ -533,12 +537,13 @@ function triggerToss() {
 }
 
 function isMyBowlingTurn() {
-  return activeGameId === GAMES.BOWLING.id &&
+  return joined && !currentState?.countdown && activeGameId === GAMES.BOWLING.id &&
     currentState?.phase === BOWLING_PHASE.AIMING &&
     currentState?.activeSeat === mySeat;
 }
 
 function triggerSwing(raw = {}) {
+  if (!joined || currentView !== 'play' || currentState?.countdown || btnTapAction.disabled) return;
   audio.unlock();
   if (activeGameId === GAMES.BOWLING.id) {
     if (!isMyBowlingTurn()) return;
@@ -913,6 +918,34 @@ function syncBowlTurn(state, isMyTurn) {
   if (inputBowlPos) inputBowlPos.value = String(bowlLaneX);
 }
 
+function updateCountdown(state) {
+  const cue = state.countdown;
+  const visible = Boolean(cue || state.goTime);
+  if (phoneSoundEnabled) audio.countdown(state);
+  countdownCanvas.classList.toggle('hidden', !visible);
+  setData(racketPad, 'waiting', String(Boolean(cue)));
+  if (!visible) return;
+  const width = countdownCanvas.clientWidth * 2;
+  const height = countdownCanvas.clientHeight * 2;
+  if (width && height) {
+    if (countdownCanvas.width !== width) countdownCanvas.width = width;
+    if (countdownCanvas.height !== height) countdownCanvas.height = height;
+    const ctx = countdownCanvas.getContext('2d');
+    ctx.clearRect(0, 0, width, height);
+    drawCountdown(ctx, width, height, state, reducedMotion, mySeat);
+  }
+  if (!cue) return;
+  if (swipeStart) clearSwipeVisual();
+  setReady(false);
+  const result = cue.remaining > cue.duration && cue.result;
+  const mine = cue.seat === mySeat;
+  const bowling = state.gameId === GAMES.BOWLING.id;
+  let hint = bowling ? 'Line up your shot' : 'Get ready to toss';
+  if (!mine) hint = bowling ? 'Watch the lane' : 'Watch for the serve';
+  setPrompt(result ? `Roll complete · ${result.text}` : `${hint} · ${Math.ceil(cue.remaining)}`, 'wait');
+  setAction(result ? 'Score' : 'Ready', false);
+}
+
 socket.on(MSG.GAME_STATE, ({ state }) => {
   currentState = state;
   if (state.gameId && state.gameId !== activeGameId) {
@@ -922,6 +955,7 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
   }
   if (airplayRenderer && feedsGame(state, airplayRendererGameId)) airplayRenderer.updateState(state);
   if (padRenderer && feedsGame(state, padRendererGameId)) padRenderer.updateState(state);
+  updateCountdown(state);
 
   if (state.gameId === GAMES.BOWLING.id) {
     setText(ctrlBowlFrame, `Frame ${state.currentFrame}/${state.totalFrames}`);
@@ -931,10 +965,14 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
     syncBowlTurn(state, isMyTurn);
     const bowler = state.players?.[state.activeSeat];
     const bowlerName = bowler?.name || 'Computer';
-    setText(ctrlBowlTurn, isMyTurn ? 'Your turn' : `${bowlerName}’s turn`);
+    const showingResult = state.countdown?.remaining > state.countdown?.duration;
+    setText(ctrlBowlTurn, showingResult ? 'Roll complete' : isMyTurn ? 'Your turn' : `${bowlerName}’s turn`);
     setData(ctrlBowlTurn, 'mine', String(isMyTurn));
     bowlLaneX = state.aimX ?? bowlLaneX;
     setAim(bowlLaneX);
+    const canAim = isMyBowlingTurn();
+    if (bowlingControlsGroup.inert !== !canAim) bowlingControlsGroup.inert = !canAim;
+    if (state.countdown) return;
     if (inputBowlPos && document.activeElement !== inputBowlPos) {
       const v = String(bowlLaneX);
       if (inputBowlPos.value !== v) inputBowlPos.value = v;
@@ -970,19 +1008,21 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
   setText(ctrlGamesRed, String(state.games[1]));
   setText(ctrlPtsBlue, String(state.scoreText.blue));
   setText(ctrlPtsRed, String(state.scoreText.red));
+  if (state.countdown) return;
 
   const isMyServe = state.serverSeat === mySeat;
   const myPlayer = state.players?.[mySeat];
   const readyToStrike = Boolean(myPlayer?.inStrikeZone);
-  const serveCue = isMyServe && (state.phase === PHASE.SERVE_READY || state.phase === PHASE.SERVE_TOSS);
+  const servingPartner = !isMyServe && state.players[state.serverSeat]?.team === myPlayer?.team;
+  const serveCue = isMyServe && (state.phase === PHASE.SERVE_READY || (state.phase === PHASE.SERVE_TOSS && state.ball.sweetSpotWindow > 0.65));
   setReady(serveCue || readyToStrike, state.phase === PHASE.SERVE_READY ? 'Flick to toss!' : 'Swing now!');
 
   if (state.phase === PHASE.SERVE_READY) {
     if (isMyServe) {
-      setPrompt('Your serve. Flick up to toss.', 'go');
+      setPrompt('Tap or flick up to toss', 'go');
       setAction('Toss');
     } else {
-      setPrompt('Opponent to serve', 'wait');
+      setPrompt(servingPartner ? 'Your partner is serving' : 'Get ready to return', 'wait');
       setAction('Swing');
     }
   } else if (state.phase === PHASE.SERVE_TOSS) {
@@ -990,7 +1030,7 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
       setPrompt(state.ball.sweetSpotWindow > 0.65 ? 'Swing now!' : 'Watch the toss…', 'go');
       setAction('Serve');
     } else {
-      setPrompt('Serve coming. Get ready.', '');
+      setPrompt(servingPartner ? 'Your partner is serving' : 'Let it bounce, then swing', '');
       setAction('Swing');
     }
   } else if (state.phase === PHASE.RALLY) {
@@ -1087,6 +1127,7 @@ function renderSeatPicker(room) {
 // --- Touch swipe pad: the racket or ball follows the finger and springs back on release ---
 let swipeStart = null;
 racketPad.addEventListener('pointerdown', (e) => {
+  if (currentState?.countdown || btnTapAction.disabled) return;
   audio.unlock();
   racketPad.setPointerCapture(e.pointerId);
   swipeStart = { x: e.clientX, y: e.clientY, t: performance.now() };
@@ -1174,6 +1215,7 @@ const keysHeld = new Set();
 window.addEventListener('blur', () => keysHeld.clear());
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (currentState?.countdown || (e.repeat && (e.code === 'Space' || e.code === 'Enter'))) return;
   keysHeld.add(e.code);
   if (castModal.open || settingsModal.open) return;
 
