@@ -101,8 +101,6 @@ function makeFx() {
     svz: 0,
     moveAmt: 0,
     phase: 0,
-    alpha: 1,
-    alphaT: null,
     phaseName: '',
     phaseT0: 0,
     swingT0: -1,
@@ -727,25 +725,21 @@ export function drawTennisPlayer(ctx, W, H, p, st, renderer) {
   else if (st?.callout?.kind === 'fault' && st.serverSeat === p.seat && /2ND SERVE/i.test(st.callout.text || '')) mood = 'sad';
   const blink = !reduced && mood === 'neutral' && ((time * 0.8 + p.seat * 1.37) % 3.7) < 0.13;
 
-  // ----- occlusion-aware transparency: keep the ball visible through near-camera avatars -----
-  let alphaTarget = 1;
+  // Opacity belongs to the current viewport, not the shared animation state.
+  // Player views paint the incoming ball last, so the avatar can stay solid.
+  let figureAlpha = ctx.globalAlpha;
   const ball = st?.ball;
-  if (nearCam && ball?.visible && ball.inPlay) {
-    alphaTarget = 0.94;
+  if (nearCam && ball?.visible && ball.inPlay && renderer.focusSeat == null) {
     const bp = renderer.project(ball.x, ball.y, ball.z, W, H);
     if (bp && bp.depth > foot.depth - 0.3) {
       const dxn = Math.abs(bp.x - foot.x) / (0.62 * s);
       const upm = (foot.y - bp.y) / s;
       if (upm > -0.4 && upm < 2.2) {
         const close = 1 - sat((dxn - 0.55) / 1.0);
-        alphaTarget = Math.min(alphaTarget, 1 - 0.55 * close);
+        figureAlpha = Math.min(figureAlpha, 1 - 0.55 * close);
       }
     }
   }
-  const dtA = fx.alphaT == null ? 1 : clamp(time - fx.alphaT, 0, 0.1);
-  fx.alphaT = time;
-  fx.alpha += (alphaTarget - fx.alpha) * (dtA >= 1 ? 1 : 1 - Math.exp(-14 * dtA));
-  const figureAlpha = clamp(fx.alpha, 0.35, 1);
 
   ctx.save();
 

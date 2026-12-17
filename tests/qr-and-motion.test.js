@@ -149,7 +149,9 @@ describe('CourtRenderer 3D projection and canvas render pass', () => {
     engine.handleSwing(0, { power: 0.9, spin: 0.5, aim: 0 });
     for (let i = 0; i < 15; i++) engine.tick(1 / 60);
 
-    const renderer = new CourtRenderer(mockCanvas, { showEmbeddedHud: true });
+    // Use the shared spectator view for the full-court framing check.
+    engine.setSeatPlayer(1, { isHuman: true, clientId: 'p2', name: 'P2' });
+    const renderer = new CourtRenderer(mockCanvas, { showEmbeddedHud: true, pov: 'single' });
     renderer.setRoomCode('ACE7');
     renderer.updateState(engine.getSnapshot());
     renderer.handleGameEvent({ type: 'ball_hit', x: 0, y: 1.5, z: 5, shotType: 'smash', sweetSpot: true });
@@ -174,7 +176,7 @@ describe('CourtRenderer 3D projection and canvas render pass', () => {
       for (const [width, height] of [[390, 440], [1280, 720], [284, 182]]) {
         mockCanvas.width = width;
         mockCanvas.height = height;
-        for (const [x, z] of [[-8.2, 15.9], [0, 1.5], [8.2, 11.9]]) {
+        for (const [x, z] of [[-8.2, 15.9], [0, 1.5], [8.2, 11.9], [0, 11.9]]) {
           const snapshot = engine.getSnapshot();
           const player = snapshot.players[seat];
           Object.assign(player, { x: x * side, z: z * side, vx: 0, vz: 0 });
@@ -187,6 +189,12 @@ describe('CourtRenderer 3D projection and canvas render pass', () => {
           const right = renderer.project(player.x + side, 0, player.z, width, height);
           assert.ok(foot.x > 0 && foot.x < width && foot.y > 0 && foot.y < height);
           assert.ok(right.x > foot.x);
+          if (x === 0 && z === 11.9) {
+            // At the baseline keep the player close and the toss in frame.
+            assert.ok(foot.scale * 1.8 > height * 0.29);
+            const toss = renderer.project(player.x, 3.15, player.z - side * 0.35, width, height);
+            assert.ok(toss.y > height * 0.1 && toss.y < foot.y);
+          }
         }
       }
     }
