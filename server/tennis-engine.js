@@ -30,6 +30,8 @@ const BOUNCE_FRICTION = 0.86;
 const SWING_BUFFER_SEC = 0.28; // Generous early swing buffer over Wi-Fi
 // At the room's 0.72 playback rate this gives about 320 ms of lead time.
 const SWING_LEAD_SEC = 0.23;
+const RUN_SPEED = 10.8;
+const MOVE_TIMEOUT = 0.24; // Stop a held direction if its controller goes quiet.
 
 const AI_PROFILES = {
   [CPU_DIFFICULTIES.ROOKIE]: {
@@ -143,6 +145,7 @@ export class TennisEngine {
       vx: 0,
       vz: 0,
       nudgeX: 0,
+      movement: null,
       // Animation & racket pose
       swingTimer: 0,
       swingDuration: 0.34,
@@ -192,7 +195,12 @@ export class TennisEngine {
     if (!isSeat(seat)) return;
     const p = this.players[seat];
     const wasLive = this._isLive();
+    const previousClient = p.clientId;
     applySeatPlayer(p, info && typeof info === 'object' ? info : {});
+    if (!p.isHuman || p.clientId !== previousClient) {
+      p.movement = null;
+      p.nudgeX = 0;
+    }
     if (!p.isHuman) {
       p.pendingSwing = null;
       p.pose = { pitch: 0, roll: 0, yaw: 0 };
@@ -226,6 +234,7 @@ export class TennisEngine {
       this.players[i].vx = 0;
       this.players[i].vz = 0;
       this.players[i].swingTimer = 0;
+      this.players[i].movement = null;
     }
     this.ball.visible = true;
     this.ball.inPlay = false;
@@ -305,6 +314,8 @@ export class TennisEngine {
     for (const p of this.players) {
       p.vx = 0;
       p.vz = 0;
+      p.movement = null;
+      p.nudgeX = 0;
       p.pendingSwing = null;
       p.swingTimer = 0;
       p.isLunge = false;
@@ -378,6 +389,23 @@ export class TennisEngine {
     const p = isSeat(seat) ? this.players[seat] : null;
     if (!p) return;
     p.nudgeX = clamp(finiteNumber(nudgeX), -1, 1);
+  }
+
+  handleMove(seat, right, forward) {
+    const p = isSeat(seat) ? this.players[seat] : null;
+    if (!p?.active || !p.isHuman) return;
+    if (this.phase !== PHASE.RALLY && this.phase !== PHASE.SERVE_READY && this.phase !== PHASE.SERVE_TOSS) return;
+    if (!Number.isFinite(right) || !Number.isFinite(forward)) return;
+    right = clamp(right, -1, 1);
+    forward = clamp(forward, -1, 1);
+    const magnitude = Math.hypot(right, forward);
+    if (!magnitude) {
+      p.movement = null;
+      return;
+    }
+    const side = p.team === TEAMS.BLUE ? 1 : -1;
+    const speed = RUN_SPEED * side / Math.max(1, magnitude);
+    p.movement = { vx: right * speed, vz: -forward * speed, until: this.clock + MOVE_TIMEOUT };
   }
 
   handleToss(seat) {
@@ -533,14 +561,15 @@ export class TennisEngine {
     const b = this.ball;
     const direction = player.team === TEAMS.BLUE ? 1 : -1;
     if (b.vz * direction <= 0) return false;
-    const time = (player.z - b.z) / b.vz;
+    const time = (player.z - b.z) / (b.vz - (player.movement ? player.vz : 0));
     if (time < 0 || time > SWING_LEAD_SEC) return false;
     if (this.isServeBall && !b.bounces) {
       const bounce = this.predictedLanding;
       if (!bounce || bounce.team !== player.team || Math.abs(bounce.z) > Math.abs(player.z) + 0.4) return false;
     }
     const projectedY = b.y + b.vy * time - (GRAVITY + b.spin * 4.4) * time * time / 2;
-    return projectedY <= STRIKE_REACH.height && Math.abs(b.x + b.vx * time - player.x) <= STRIKE_REACH.x;
+    const projectedX = player.x + (player.movement ? player.vx * time : 0);
+    return projectedY <= STRIKE_REACH.height && Math.abs(b.x + b.vx * time - projectedX) <= STRIKE_REACH.x;
   }
 
   // Single source of truth for "can this player return the ball right now?".
@@ -796,6 +825,7 @@ export class TennisEngine {
     this.cameraImpulse = Math.max(0, this.cameraImpulse - clampedDt * 3.5);
 
     for (const p of this.players) {
+      if (p.movement && p.movement.until <= this.clock) p.movement = null;
       if (p.swingTimer > 0) p.swingTimer = Math.max(0, p.swingTimer - clampedDt);
       if (!p.swingTimer) p.isLunge = false;
       if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - clampedDt);
@@ -810,6 +840,12 @@ export class TennisEngine {
     if (this.phase === PHASE.LOBBY) {
       // Gentle idle animation in lobby
       return;
+    }
+
+    if (this.phase === PHASE.SERVE_READY || this.phase === PHASE.SERVE_TOSS) {
+      for (const p of this.players) {
+        if (p.active && p.isHuman) this._movePlayer(p, clampedDt);
+      }
     }
 
     if (this.phase === PHASE.SERVE_READY) {
@@ -856,7 +892,11 @@ export class TennisEngine {
       this._stepBall(clampedDt);
       // The ball step may have just ended the point (net, out, double bounce, let)
       if (this.phase !== PHASE.RALLY) {
-        for (const p of this.players) p.pendingSwing = null;
+        for (const p of this.players) {
+          p.pendingSwing = null;
+          p.movement = null;
+          p.vx = p.vz = 0;
+        }
         return;
       }
       this._stepPlayers(clampedDt);
@@ -1095,6 +1135,29 @@ export class TennisEngine {
     this.predictedLanding = bouncePos;
   }
 
+  _movePlayer(p, dt) {
+    // The server can choose a spot on their half of the baseline until toss.
+    // Everyone else can run up to the net or back behind the baseline.
+    const serving = p.seat === this.serverSeat && this.phase !== PHASE.RALLY;
+    if (!p.movement || (serving && this.phase === PHASE.SERVE_TOSS)) {
+      p.vx = p.vz = 0;
+      return;
+    }
+    const side = p.team === TEAMS.BLUE ? 1 : -1;
+    const x = p.x + p.movement.vx * dt;
+    const z = p.z + p.movement.vz * dt;
+    if (serving) {
+      const box = this._isDeuceCourt() ? side : -side;
+      const width = this.mode === MATCH_MODES.SINGLES ? COURT.SINGLES_HALF_WIDTH : COURT.DOUBLES_HALF_WIDTH;
+      p.x = box * clamp(x * box, 0.3, width - 0.2);
+    } else {
+      p.x = clamp(x, 1 - COURT.OUTER_HALF_WIDTH, COURT.OUTER_HALF_WIDTH - 1);
+      p.z = side * clamp(z * side, 1.5, COURT.OUTER_HALF_LENGTH - 1.6);
+    }
+    p.vx = p.x === x ? p.movement.vx : 0;
+    p.vz = !serving && p.z === z ? p.movement.vz : 0;
+  }
+
   _stepPlayers(dt) {
     // Automatic arcade tennis court positioning!
     // Players smoothly sprint toward the ball intercept on their side, while teammates hold formation.
@@ -1103,6 +1166,10 @@ export class TennisEngine {
 
     for (const p of this.players) {
       if (!p.active) continue;
+      if (p.isHuman && p.movement) {
+        this._movePlayer(p, dt);
+        continue;
+      }
       const sideSign = p.team === TEAMS.BLUE ? 1 : -1;
       const baseZ = p.role === 'front' ? sideSign * 4.6 : sideSign * 10.6;
       let targetX = 0;
@@ -1201,7 +1268,7 @@ export class TennisEngine {
       if (p.isHuman && p.pendingSwing) {
         // Let a prepared swing meet the ball in front of the racket rather
         // than lunging at the very first edge of the strike envelope.
-        const timeToPlayer = (p.z - this.ball.z) / this.ball.vz;
+        const timeToPlayer = (p.z - this.ball.z) / (this.ball.vz - (p.movement ? p.vz : 0));
         if (timeToPlayer > 0.035 && timeToPlayer < p.pendingSwing.expiresAt - this.clock) continue;
         this._tryExecuteRallyHit(p, p.pendingSwing);
         continue;

@@ -1005,6 +1005,69 @@ body[data-view='play'] .ctrl-banner { display: none; }
   padding-top: 4px;
 }
 #btn-motion[aria-pressed='true'] { color: white; background: var(--k-cyan-deep); }
+body:not([data-game='tennis']) .move-stick { display: none; }
+body[data-game='tennis'] .action-row {
+  --control-size: min(124px, 34vw);
+  grid-template-columns: 1fr 44px 1fr;
+  grid-template-rows: repeat(2, 1fr);
+  gap: 5px 8px;
+}
+body[data-game='tennis'] .action-row .a-btn {
+  grid-area: 1 / 3 / 3 / 4;
+  width: var(--control-size);
+  height: var(--control-size);
+}
+.move-stick {
+  grid-area: 1 / 1 / 3 / 2;
+  place-self: center;
+  display: grid;
+  place-items: center;
+  width: var(--control-size);
+  aspect-ratio: 1;
+  border: 4px solid white;
+  border-radius: 50%;
+  background: radial-gradient(circle, #b8c9d4, #e5edf3 69%, #c7d5df);
+  box-shadow: inset 0 4px 9px #233e593d, var(--k-lift);
+  touch-action: none;
+  cursor: grab;
+}
+.move-stick svg {
+  grid-area: 1 / 1;
+  width: 100%;
+  fill: none;
+  stroke: #698094;
+  stroke-width: 3.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.move-grip {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  width: 58%;
+  aspect-ratio: 1;
+  background: var(--k-gloss);
+  border: 3px solid white;
+  border-radius: 50%;
+  box-shadow: 0 4px 0 #9aaebb, 0 6px 10px #30435b4d;
+  color: #435c70;
+  font-size: calc(var(--control-size) * 0.125);
+  font-weight: 900;
+  transition: transform 150ms var(--k-bounce);
+}
+.move-stick.is-moving { cursor: grabbing; outline: 3px solid var(--me); }
+.move-stick.is-moving .move-grip { transition: none; border-color: var(--me); }
+.move-stick[aria-disabled='true'] { opacity: 0.55; cursor: default; }
+body.mirroring[data-view='play'] .move-stick {
+  position: fixed;
+  grid-area: auto;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 41;
+  opacity: 0.7;
+  --control-size: 86px;
+}
+body.mirroring[data-game='tennis'] #btn-end-mirror { left: auto; right: 12px; }
 .a-btn {
   position: relative;
   justify-self: center;
@@ -1286,6 +1349,8 @@ body[data-view='error'] .airplay-pip { display: none; }
   #cast-btn-label { position: absolute; clip-path: inset(50%); }
 }
 @media (max-width: 360px) {
+  #ctrl-rtt { display: none; }
+  .score-team[data-mine='true'] .team-name::after { content: none; }
   .avatar-card-top { grid-template-columns: 96px 1fr; }
   .avatar-dice { left: 68px; }
   .seat-pick { grid-template-columns: 46px 1fr; }
@@ -1294,6 +1359,7 @@ body[data-view='error'] .airplay-pip { display: none; }
 }
 
 @media (max-height: 740px), (max-width: 360px) {
+  body[data-game='tennis'] .action-row { --control-size: 94px; }
   .ctrl-play { gap: 6px; }
   .ctrl-play .pad { min-height: 148px; }
   .ctrl-play .prompt { font-size: 0.91rem; }
@@ -1323,9 +1389,38 @@ body[data-view='error'] .airplay-pip { display: none; }
   .ctrl-play .a-btn { width: 72px; height: 72px; }
   .ctrl-play .a-btn-letter { font-size: 1.5rem; }
   .ctrl-play .a-btn-label { font-size: 0.65rem; }
+
+  /* Put the two thumbs at opposite edges, leaving the middle for the court. */
+  body[data-game='tennis']:not(.mirroring) .ctrl-play {
+    grid-template-columns: minmax(106px, 17%) 1fr minmax(126px, 20%);
+    grid-template-rows: auto auto 1fr auto auto;
+    column-gap: 12px;
+  }
+  body[data-game='tennis']:not(.mirroring) .action-row { display: contents; --control-size: clamp(80px, 24dvh, 108px); }
+  body[data-game='tennis']:not(.mirroring) .ctrl-play .pad { grid-area: 1 / 2 / 6 / 3; }
+  body[data-game='tennis']:not(.mirroring) .move-stick { grid-area: 5 / 1; }
+  body[data-game='tennis']:not(.mirroring) .action-row .a-btn { grid-area: 5 / 3; }
+  body[data-game='tennis']:not(.mirroring) :is(#btn-motion, #btn-calibrate) { grid-area: 2 / 1; }
+  body[data-game='tennis']:not(.mirroring) #btn-calibrate { justify-self: end; }
+  body[data-game='tennis']:not(.mirroring) .ctrl-play .score-strip {
+    grid-area: 1 / 1;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    padding: 4px;
+  }
+  body[data-game='tennis']:not(.mirroring) :is(.score-mid, .team-name) { display: none; }
+  body[data-game='tennis']:not(.mirroring) .score-team { gap: 2px; justify-content: center; }
+  body[data-game='tennis']:not(.mirroring) .score-team .games { font-size: 1.1rem; }
+  body[data-game='tennis']:not(.mirroring) .score-team .pts { font-size: .77rem; padding: 3px; }
+  body[data-game='tennis']:not(.mirroring) .ctrl-play .prompt { grid-area: 3 / 1 / 5 / 2; align-self: center; line-height: 1.2; text-wrap: balance; }
+  body[data-game='tennis']:not(.mirroring) .ctrl-play .meter { grid-area: 4 / 3; }
+  body[data-game='tennis']:not(.mirroring) .ctrl-play > .ctrl-tools { grid-area: 1 / 3 / 4 / 4; align-self: center; }
+  body[data-game='tennis']:not(.mirroring) #shot-mod-group { display: grid; grid-template-columns: 1fr 1fr; border-radius: 18px; }
+  body[data-game='tennis']:not(.mirroring) .ctrl-play .seg-btn { padding-inline: 2px; min-height: 36px; font-size: 0.77rem; }
 }
 
 @media (orientation: landscape) and (max-height: 365px) {
+  body[data-game='tennis'] .action-row .ctrl-round-btn { height: 36px; width: 36px; }
   body[data-view='play'] .ctrl-header { padding-block: 2px; }
   body[data-view='play'] .seat-badge { display: none; }
   .ctrl-play { gap: 4px 10px; }

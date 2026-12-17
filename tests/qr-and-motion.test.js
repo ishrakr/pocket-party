@@ -166,6 +166,30 @@ describe('CourtRenderer 3D projection and canvas render pass', () => {
     assert.ok(farBase && farBase.y > 160 && farBase.y < center.y, `farBase=${JSON.stringify(farBase)}`);
     assert.ok(nearLeft && nearLeft.x > 100 && nearLeft.x < 640 && nearLeft.y > center.y && nearLeft.y < 700, `nearLeft=${JSON.stringify(nearLeft)}`);
     assert.ok(nearRight && nearRight.x > 640 && nearRight.x < 1180 && nearRight.y > center.y && nearRight.y < 700, `nearRight=${JSON.stringify(nearRight)}`);
+
+    // Follow wide runs and net approaches in both mirrored player views.
+    for (const seat of [0, 1]) {
+      renderer.pov = seat;
+      const side = seat === 0 ? 1 : -1;
+      for (const [width, height] of [[390, 440], [1280, 720], [284, 182]]) {
+        mockCanvas.width = width;
+        mockCanvas.height = height;
+        for (const [x, z] of [[-8.2, 15.9], [0, 1.5], [8.2, 11.9]]) {
+          const snapshot = engine.getSnapshot();
+          const player = snapshot.players[seat];
+          Object.assign(player, { x: x * side, z: z * side, vx: 0, vz: 0 });
+          renderer.updateState(snapshot);
+          renderer.render(1 / 60);
+          assert.equal(renderer._view.W, width);
+          assert.equal(renderer._view.H, height);
+          for (let i = 0; i < 8; i++) renderer.render(0.1);
+          const foot = renderer.project(player.x, 0, player.z, width, height);
+          const right = renderer.project(player.x + side, 0, player.z, width, height);
+          assert.ok(foot.x > 0 && foot.x < width && foot.y > 0 && foot.y < height);
+          assert.ok(right.x > foot.x);
+        }
+      }
+    }
   });
 
   it('renders 3D Party Bowling alley, pins, ball, and HUD without errors', () => {

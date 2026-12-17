@@ -108,6 +108,8 @@ const btnBowlCenter = $('btn-bowl-center');
 const btnBowlRight = $('btn-bowl-right');
 const swingMeterFill = $('swing-meter-fill');
 const btnTapAction = $('btn-tap-action');
+const moveStick = $('move-stick');
+const moveGrip = $('move-grip');
 const aBtnLabel = $('a-btn-label');
 const btnCalibrate = $('btn-calibrate');
 
@@ -228,6 +230,7 @@ function toast(message, tone = '') {
 
 function openSheet(dlg) {
   if (dlg.open) return;
+  resetControls();
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');
 }
@@ -393,7 +396,7 @@ const VIEWS = { lobby: ctrlLobbyView, play: ctrlPlayView, over: ctrlOverView, er
 
 function setView(name) {
   if (name === currentView) return;
-  clearSwipeVisual();
+  resetControls();
   lastInputAt = -Infinity;
   currentView = name;
   for (const [key, el] of Object.entries(VIEWS)) {
@@ -783,7 +786,7 @@ socket.on('open', () => {
 });
 
 socket.on('close', () => {
-  clearSwipeVisual();
+  resetControls();
   connMeta.dataset.conn = 'off';
   document.body.dataset.conn = 'off';
   document.body.dataset.joined = 'false';
@@ -889,6 +892,7 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
 
   const mine = room.seats.find((s) => s.clientId === myClientId);
   if (mine) {
+    if (mySeat !== mine.seat) resetControls();
     mySeat = mine.seat;
     applySeatIdentity();
     setText(seatLabel, mine.name);
@@ -920,7 +924,7 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
     setText(ctrlLobbyTip, 'Drag sideways to aim. Swipe up or swing forward to roll.');
     setText(padHint, 'Swing forward, or swipe up on the lane.');
   } else {
-    setText(ctrlLobbyTip, 'Tap or flick up to toss. Tap or swing when the ring turns gold.');
+    setText(ctrlLobbyTip, 'Drag Move to run, release for auto-positioning. Tap A or swing on gold.');
     setText(padHint, 'Swing your phone, or swipe across the court.');
   }
 
@@ -1051,6 +1055,9 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
   if (airplayRenderer && feedsGame(state, airplayRendererGameId)) airplayRenderer.updateState(state);
   if (padRenderer && feedsGame(state, padRendererGameId)) padRenderer.updateState(state);
   updateCountdown(state);
+  const movable = canMove();
+  if (!movable && (stickPointer !== null || moveTimer)) resetControls();
+  if (moveStick.ariaDisabled !== String(!movable)) moveStick.ariaDisabled = String(!movable);
 
   if (state.gameId === GAMES.BOWLING.id) {
     setText(ctrlBowlFrame, `Frame ${state.currentFrame}/${state.totalFrames}`);
@@ -1115,10 +1122,10 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
 
   if (state.phase === PHASE.SERVE_READY) {
     if (isMyServe) {
-      setPrompt(motion.sensorActive ? 'Flick up to toss' : 'Tap to toss, then tap again to serve', 'go');
+      setPrompt(motion.sensorActive ? 'Slide along the line · Flick up to toss' : 'Move along the line · Tap A to toss', 'go');
       setAction('Toss');
     } else {
-      setPrompt(servingPartner ? 'Your partner is serving' : 'Get ready to return', 'wait');
+      setPrompt(servingPartner ? 'Your partner is serving' : 'Move to position · Release for auto', 'wait');
       setAction('Swing');
     }
   } else if (state.phase === PHASE.SERVE_TOSS) {
@@ -1226,10 +1233,95 @@ function renderSeatPicker(room) {
   }
 }
 
+// --- Tennis movement: a separate pointer leaves the other thumb free to hit. ---
+const keysHeld = new Set();
+const moveKeys = new Set(['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
+let stickPointer = null;
+let stickRect;
+let moveTimer = 0;
+let moveRight = 0;
+let moveForward = 0;
+
+function canMove() {
+  return joined && currentView === 'play' && activeGameId === GAMES.TENNIS.id &&
+    !castModal.open && !settingsModal.open && !document.hidden && !currentState?.countdown &&
+    (currentState?.phase === PHASE.SERVE_READY || currentState?.phase === PHASE.SERVE_TOSS || currentState?.phase === PHASE.RALLY);
+}
+
+function sendMove() {
+  socket.send({ type: MSG.MOVE, right: moveRight, forward: moveForward });
+}
+
+function setMovement(right, forward) {
+  const magnitude = Math.max(1, Math.hypot(right, forward));
+  moveRight = Math.round(right / magnitude * 100) / 100;
+  moveForward = Math.round(forward / magnitude * 100) / 100;
+  const moving = Boolean(moveRight || moveForward);
+  moveStick.classList.toggle('is-moving', moving);
+  moveGrip.style.transform = `translate(${moveRight * 53}%, ${-moveForward * 53}%)`;
+  // The grip tracks the finger locally. Send at 20 Hz, with immediate start
+  // and release, so a stationary thumb can keep running without pointer events.
+  if (moving && !moveTimer) {
+    sendMove();
+    moveTimer = setInterval(sendMove, 50);
+  } else if (!moving && moveTimer) {
+    clearInterval(moveTimer);
+    moveTimer = 0;
+    sendMove();
+  }
+}
+
+function moveWithKeys() {
+  if (stickPointer !== null || !canMove()) return;
+  const left = keysHeld.has('KeyA') || keysHeld.has('ArrowLeft');
+  const right = keysHeld.has('KeyD') || keysHeld.has('ArrowRight');
+  const up = keysHeld.has('KeyW') || keysHeld.has('ArrowUp');
+  const down = keysHeld.has('KeyS') || keysHeld.has('ArrowDown');
+  setMovement(Number(right) - Number(left), Number(up) - Number(down));
+}
+
+function dragStick(e) {
+  if (stickPointer !== e.pointerId) return;
+  const right = (e.clientX - stickRect.left) / stickRect.width - 0.5;
+  const forward = 0.5 - (e.clientY - stickRect.top) / stickRect.height;
+  const distance = Math.hypot(right, forward);
+  const strength = clamp((distance - 0.06) / 0.27, 0, 1);
+  if (!strength) setMovement(0, 0);
+  else setMovement(right * strength / distance, forward * strength / distance);
+}
+
+moveStick.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || stickPointer !== null || !canMove()) return;
+  stickPointer = e.pointerId;
+  stickRect = moveStick.getBoundingClientRect();
+  moveStick.setPointerCapture(e.pointerId);
+  dragStick(e);
+});
+moveStick.addEventListener('pointermove', dragStick);
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  moveStick.addEventListener(type, (e) => {
+    if (stickPointer !== e.pointerId) return;
+    stickPointer = null;
+    setMovement(0, 0);
+    moveWithKeys();
+  });
+}
+
+function resetControls() {
+  keysHeld.clear();
+  stickPointer = null;
+  setMovement(0, 0);
+  clearSwipeVisual();
+}
+
+window.addEventListener('blur', resetControls);
+document.addEventListener('visibilitychange', resetControls);
+window.addEventListener('orientationchange', resetControls);
+
 // --- Touch swipe pad: the racket or ball follows the finger and springs back on release ---
 let swipeStart = null;
 racketPad.addEventListener('pointerdown', (e) => {
-  if (!canAct() || swipeStart || !e.isPrimary || e.button !== 0) return;
+  if (!canAct() || swipeStart || (!e.isPrimary && stickPointer === null) || e.button !== 0) return;
   audio.unlock();
   racketPad.setPointerCapture(e.pointerId);
   swipeStart = {
@@ -1342,11 +1434,6 @@ racketPad.addEventListener('pointerup', (e) => {
 });
 
 // --- Keyboard ---
-const keysHeld = new Set();
-window.addEventListener('blur', () => {
-  keysHeld.clear();
-  clearSwipeVisual();
-});
 window.addEventListener('keydown', (e) => {
   if (e.target.matches?.('input:not([type=range]), select, textarea, [contenteditable=true]')) return;
   if (e.target === inputBowlPos && e.code.startsWith('Arrow')) return;
@@ -1356,8 +1443,13 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (e.repeat) return;
   }
-  keysHeld.add(e.code);
   if (currentState?.countdown) return;
+  keysHeld.add(e.code);
+  if (activeGameId === GAMES.TENNIS.id && moveKeys.has(e.code)) {
+    e.preventDefault();
+    if (!e.repeat) moveWithKeys();
+    return;
+  }
 
   if (activeGameId === GAMES.BOWLING.id) {
     if (isMyBowlingTurn()) {
@@ -1396,7 +1488,9 @@ window.addEventListener('keydown', (e) => {
     triggerSwing({ power, aim, spin, elevation });
   }
 });
-window.addEventListener('keyup', (e) => keysHeld.delete(e.code));
+window.addEventListener('keyup', (e) => {
+  if (keysHeld.delete(e.code) && moveKeys.has(e.code)) moveWithKeys();
+});
 
 // A focused action button must not also click on Space/Enter: the window handler already swings
 for (const type of ['keydown', 'keyup']) {
@@ -1414,8 +1508,20 @@ async function toggleMotion() {
 btnEnableSensors.addEventListener('click', toggleMotion);
 btnMotion.addEventListener('click', toggleMotion);
 
-btnTapAction.addEventListener('click', () => {
+function tapAction() {
   triggerSwing({ power: 0.82, aim: 0, spin: 0.25 });
+}
+
+// A second thumb doesn't generate a native click while the stick is held.
+btnTapAction.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' && !e.isPrimary && stickPointer !== null) {
+    e.preventDefault();
+    tapAction();
+  }
+});
+btnTapAction.addEventListener('click', (e) => {
+  if (e.pointerType === 'touch' && stickPointer !== null) return;
+  tapAction();
 });
 
 btnCalibrate.addEventListener('click', () => {
@@ -1516,6 +1622,7 @@ function stopFeed() {
 }
 
 function setMirror(on) {
+  resetControls();
   mirroring = on;
   document.body.classList.toggle('mirroring', on);
   $('btn-end-mirror').classList.toggle('hidden', !on);

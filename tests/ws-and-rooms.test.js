@@ -565,11 +565,16 @@ describe('Room lifecycle and seat guards (no network)', () => {
     room.handleMessage(phone, { type: MSG.START_MATCH });
     const clock = room.engine.clock;
     room._advance(2.5);
+    room.handleMessage(phone, { type: MSG.MOVE, right: 1, forward: 0 });
+    assert.equal(room.engine.players[0].movement, null);
     room.handleMessage(phone, { type: MSG.TOSS });
     assert.equal(room.engine.phase, PHASE.SERVE_READY);
     assert.equal(room.engine.clock, clock);
     assert.equal(room.countdown.remaining, 0.5);
     room._advance(0.5);
+    room.handleMessage(phone, { type: MSG.MOVE, seat: 1, right: 1, forward: 0 });
+    assert.ok(room.engine.players[0].movement);
+    assert.equal(room.engine.players[1].movement, null);
     room.handleMessage(phone, { type: MSG.TOSS });
     assert.equal(room.engine.phase, PHASE.SERVE_TOSS);
     room.engine._awardPoint(0, 'Point', 'winner');

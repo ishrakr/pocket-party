@@ -29,7 +29,7 @@
         </div>
       </div>
       <dl class="key-legend">
-        <div><dt><kbd data-code="KeyW">W</kbd><kbd data-code="KeyA">A</kbd><kbd data-code="KeyS">S</kbd><kbd data-code="KeyD">D</kbd></dt><dd>Aim and spin</dd></div>
+        <div><dt><kbd data-code="KeyW">W</kbd><kbd data-code="KeyA">A</kbd><kbd data-code="KeyS">S</kbd><kbd data-code="KeyD">D</kbd></dt><dd>Move and aim</dd></div>
         <div><dt><kbd class="wide" data-code="Space">Space</kbd></dt><dd>Swing or throw</dd></div>
         <div><dt><kbd class="wide" data-code="ShiftLeft">Left Shift</kbd></dt><dd>Power shot</dd></div>
       </dl>
@@ -50,7 +50,7 @@
         </div>
       </div>
       <dl class="key-legend">
-        <div><dt><kbd data-code="ArrowUp">↑</kbd><kbd data-code="ArrowLeft">←</kbd><kbd data-code="ArrowDown">↓</kbd><kbd data-code="ArrowRight">→</kbd></dt><dd>Aim and spin</dd></div>
+        <div><dt><kbd data-code="ArrowUp">↑</kbd><kbd data-code="ArrowLeft">←</kbd><kbd data-code="ArrowDown">↓</kbd><kbd data-code="ArrowRight">→</kbd></dt><dd>Move and aim</dd></div>
         <div><dt><kbd class="wide" data-code="Enter">Enter</kbd></dt><dd>Swing or throw</dd></div>
         <div><dt><kbd class="wide" data-code="ShiftRight">Right Shift</kbd></dt><dd>Power shot</dd></div>
       </dl>
@@ -115,6 +115,10 @@
 
     window.addEventListener('keydown', forwardKeyEvent);
     window.addEventListener('keyup', forwardKeyEvent);
+    window.addEventListener('blur', () => {
+      for (const [code, idx] of routed) dispatchTo(idx, { type: 'keyup', code });
+      routed.clear();
+    });
 
     tvFrame.addEventListener('load', () => {
       const tvWin = tvFrame.contentWindow;

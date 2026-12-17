@@ -17,7 +17,8 @@ Play motion-controlled tennis and bowling on phones, browsers and TVs. The serve
   - **Universal TV Screen + Scannable QR Code**: Open `/tv` on any Smart TV browser, Apple TV Mirroring, or HDMI laptop — a crisp QR Code & 4-character Room Code let up to 4 phones join in seconds.
 - **Arcade Motion Tennis Gameplay & Physics**
   - **60 Hz Authoritative 3D Physics Engine**: Gravity, air drag, **Magnus spin physics** (heavy topspin dips & kicks forward; backspin slice floats & skids low), net-cord deflections, serve **Let** replays, line calls, **Fault / Double Fault**, **Deuce / Advantage**, and realistic ball bounce decals.
-  - **Automatic Court Positioning**: No joystick needed — your athlete runs intelligently toward incoming shots so you keep your eyes on the TV and focus purely on swing timing, spin, and placement!
+  - **Assisted movement**: Drag **Move** with your left thumb to run. Push farther to speed up, and release to let your player cover the next shot automatically. Tap **A**, swipe the court or swing your phone with the other hand. Before tossing, the server can move along their half of the baseline.
+  - **Follow camera**: Your side is always nearest in your own view. The camera rises as you approach the net and widens on runs to the sidelines. A yellow landing marker helps you judge depth.
   - **Full Motion Racket IMU Detection (`DeviceMotionEvent` & `DeviceOrientationEvent`)**:
     - Flick phone **UP** to toss your serve, then swing at the **Golden Sweet-Spot Apex** for a **120+ MPH Rocket Serve!**
     - The gold ring cues the swing slightly before contact. Aim left or right to place the ball; timing also affects direction. An early swing can be buffered, but a serve still has to bounce before the return.
@@ -121,7 +122,7 @@ Open `http://localhost:3000/demo` (**Try it here** on the home page) to play bot
 
 | | Player 1 | Player 2 |
 |---|---|---|
-| Aim and spin | `W` `A` `S` `D` | Arrow keys |
+| Move and aim | `W` `A` `S` `D` | Arrow keys |
 | Swing, toss or bowl | `Space` | `Enter` |
 | Power shot | Left `Shift` | Right `Shift` |
 
@@ -133,6 +134,7 @@ Keys work anywhere on the page, even if a phone frame has focus. Click a phone t
 
 | Action | Phone Motion Controller (IMU) | Touch Swipe Pad | Desktop Keyboard |
 |---|---|---|---|
+| **Move** | Left thumb on Move | Drag Move, release for assist | Hold `WASD` or arrow keys |
 | **Serve Toss** | Flick phone upward | Tap or swipe up | `Space` |
 | **Power / Rocket Serve** | Swing forward at Golden Apex | Swipe fast at Golden Apex | `Shift + Space` |
 | **Forehand / Backhand** | Natural forehand/backhand swing | Swipe toward your target | `Space` (+ `A`/`D` aim) |

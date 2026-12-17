@@ -245,6 +245,70 @@ function placeBallNear(engine, player, dx, dz, y = 1.0) {
   engine.ball.vz = 0;
 }
 
+describe('Assisted movement', () => {
+  it('moves both seats relative to their own screens and locks the server during the toss', () => {
+    const engine = new TennisEngine();
+    for (const seat of [0, 1]) engine.setSeatPlayer(seat, { isHuman: true });
+    engine.startMatch();
+    const [blue, red] = engine.players;
+    const start = [blue.x, blue.z, red.x, red.z];
+    engine.handleMove(0, 1, 1);
+    engine.handleMove(1, 1, 1);
+    advance(engine, 0.15);
+    assert.ok(blue.x > start[0]);
+    assert.equal(blue.z, start[1]);
+    assert.ok(red.x < start[2] && red.z > start[3]);
+    assert.ok(Math.hypot(red.vx, red.vz) <= 10.81);
+    const tossX = blue.x;
+    engine.handleToss(0);
+    engine.handleMove(0, -1, 0);
+    advance(engine, 0.1);
+    assert.equal(blue.x, tossX);
+    assert.equal(blue.vx, 0);
+    assert.equal(red.movement, null);
+    assert.equal(red.vz, 0);
+  });
+
+  it('resumes coverage on release and rejects invalid or stale movement', () => {
+    const engine = rallyEngine();
+    const p = engine.players[0];
+    placeBallNear(engine, p, -1, -8, 2);
+    engine.handleMove(0, '1', 0);
+    engine.handleMove(0, 1, Infinity);
+    assert.equal(p.movement, null);
+    engine.handleMove(0, 1, 0);
+    advance(engine, 0.1);
+    assert.ok(p.vx > 0);
+    engine.handleMove(0, 0, 0);
+    advance(engine, 0.05);
+    assert.ok(p.vx < 0);
+    engine.handleMove(0, 0, 1);
+    engine.setSeatPlayer(0, { isHuman: false });
+    assert.equal(p.movement, null);
+    engine.handleMove(0, 1, 0);
+    assert.equal(p.movement, null);
+  });
+
+  it('keeps players on their half of the court, including doubles net players', () => {
+    const engine = new TennisEngine({ mode: MATCH_MODES.DOUBLES });
+    for (const seat of [0, 2, 3]) engine.setSeatPlayer(seat, { isHuman: true });
+    engine.startMatch();
+    for (let i = 0; i < 16; i++) {
+      engine.handleMove(0, -1, 0);
+      engine.handleMove(2, 1, 1);
+      engine.handleMove(3, -1, 1);
+      advance(engine, 0.1);
+    }
+    assert.ok(engine.players[0].x > 0);
+    for (const seat of [2, 3]) {
+      const p = engine.players[seat];
+      assert.equal(p.z, seat === 2 ? 1.5 : -1.5);
+      assert.equal(p.vz, 0);
+      assert.ok(p.x < 9);
+    }
+  });
+});
+
 describe('TennisEngine strike cue and point-over guards', () => {
   it('leads a return by enough time to react while enforcing the service bounce', () => {
     const dt = 0.72 / 60;

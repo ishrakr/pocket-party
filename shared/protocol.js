@@ -262,6 +262,7 @@ export const MSG = {
   BOWL_AIM: 'bowl_aim',
   BOWL_THROW: 'bowl_throw',
   POSE: 'pose',
+  MOVE: 'move', // Tennis: screen-right and forward axes, each in [-1, 1]
   MOVE_NUDGE: 'move_nudge',
   PING: 'ping',
   CAST_STATUS: 'cast_status',

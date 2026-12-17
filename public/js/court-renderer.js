@@ -24,7 +24,7 @@ const CONFETTI_COLORS = [HUD.cyan, HUD.gold, '#FF78A5', HUD.green, HUD.white, HU
 
 // Default camera behind the near (Blue) baseline. Red views use the same numbers in
 // mirrored view space (Perspective.flip), so every player plays "up" the screen.
-const BACK_CAM = { x: 0, y: 4.8, z: 19.6, lookY: 0.85, lookZ: -1.6, fov: 50 };
+const BACK_CAM = { x: 0, y: 6.9, z: 21.5, lookY: 0.55, lookZ: 2.5, fov: 47 };
 const OVERVIEW_CAM = { x: 0, y: 10.5, z: 24, lookY: 0, lookZ: -1, fov: 40 };
 
 // Scenery (view space: always drawn at the far end of whichever side you play from)
@@ -106,7 +106,7 @@ export class CourtRenderer {
     // The camera/projection of the view currently being drawn (public API for
     // tennis-player.js: project(), _view.flip, focusSeat, time, reducedMotion)
     this.cam = { ...BACK_CAM };
-    this._view = new Perspective(0.38, 0.35);
+    this._view = new Perspective(0.45, 0.35, 1.12);
     this.focusSeat = null;
     this._slots = new Map();
     this._specKey = '';
@@ -493,7 +493,12 @@ export class CourtRenderer {
     const gap = specs.length > 1 ? Math.max(6, Math.round(10 * s)) : 0;
     const rects = splitRects(W, H, specs.length, gap);
     const fresh = this._slots.size === 0;
-    const k = this.reducedMotion ? 1 : 1 - Math.exp(-dt * 9);
+    // Resize with the canvas immediately on rotation. Only animate transitions
+    // between layouts within the same canvas, otherwise the near player clips.
+    const resized = W !== this._layoutWidth || H !== this._layoutHeight;
+    this._layoutWidth = W;
+    this._layoutHeight = H;
+    const k = this.reducedMotion || resized ? 1 : 1 - Math.exp(-dt * 9);
     const used = new Set();
     for (let i = 0; i < specs.length; i++) {
       const spec = specs[i];
@@ -505,7 +510,7 @@ export class CourtRenderer {
         slot = {
           ...spec,
           flip,
-          persp: new Perspective(spec.kind === 'overview' ? 0.42 : 0.38, 0.35),
+          persp: spec.kind === 'overview' ? new Perspective(0.42, 0.35) : new Perspective(0.45, 0.35, 1.12),
           base: { ...(spec.kind === 'overview' ? OVERVIEW_CAM : BACK_CAM) },
           cam: { ...(spec.kind === 'overview' ? OVERVIEW_CAM : BACK_CAM) },
           palette: {},
@@ -531,7 +536,8 @@ export class CourtRenderer {
     const calm = this.reducedMotion;
     const base = slot.base;
     const b = st?.ball;
-    const bx = b?.visible ? (slot.flip ? -b.x : b.x) : 0;
+    const sign = slot.flip ? -1 : 1;
+    const bx = b?.visible ? sign * b.x : 0;
     let tx;
     let ty;
     let tz;
@@ -539,47 +545,50 @@ export class CourtRenderer {
     let lookZ;
     let fov;
     const p = slot.seat != null ? this._bySeat[slot.seat] : null;
+    const follow = p && p.active !== false;
+    const px = follow ? sign * p.x : 0;
+    const pz = follow ? sign * p.z : 0;
     if (slot.kind === 'overview') {
       ({ y: ty, z: tz, lookY, lookZ, fov } = OVERVIEW_CAM);
       tx = (calm ? 0 : Math.sin(this.time * 0.18) * 1.1) + bx * 0.12;
-    } else if (p && p.active !== false) {
-      const vx = slot.flip ? -p.x : p.x;
-      const vz = slot.flip ? -p.z : p.z;
-      const serving = st && (st.phase === PHASE.SERVE_READY || st.phase === PHASE.SERVE_TOSS) && st.serverSeat === p.seat;
-      if (p.role === 'front') {
-        // Net players: sit a little higher and further back so the ball, the far
-        // court and your partner's returns stay in frame.
-        tz = clamp(vz + 7.8, 11.8, 15.5);
-        ty = 5.3;
-        lookY = 0.55;
-        lookZ = tz - 19.5;
-        fov = 54;
-      } else {
-        tz = clamp(vz + 7.4, 16.5, 21);
-        ty = 4.8;
-        lookY = 0.85;
-        lookZ = tz - 21.2;
-        fov = 50;
-      }
-      if (serving) {
-        tz -= 0.7;
-        ty -= 0.35;
-        lookZ -= 0.7;
-      }
-      tx = clamp(vx * 0.5 + bx * 0.12, -2.6, 2.6);
+    } else if (follow) {
+      // Track court position, not the starting role. Ease higher at the net
+      // so a run forward opens up the service boxes without a camera cut.
+      const atNet = clamp((10.5 - pz) / 8, 0, 1);
+      const wide = clamp((Math.abs(px) - 3) / 5, 0, 1);
+      const narrow = clamp((1.25 - slot.rect.w / slot.rect.h) * 2.5, 0, 1);
+      // A lob or a doubles return may travel behind the net player. Give
+      // that play room instead of losing the ball below the near edge.
+      const landing = st.predictedLanding;
+      const deep = landing?.team === p.team ? sign * landing.z : 0;
+      const behind = st.phase === PHASE.RALLY ? Math.min(HL + 2, Math.max(sign * b.z, deep)) : 0;
+      tz = Math.max(pz + 10.1 + atNet * 3.6 + wide * 1.4, behind + 8.6);
+      ty = BACK_CAM.y + atNet * 1.2 + narrow * 1.6;
+      lookY = BACK_CAM.lookY;
+      lookZ = tz - 19;
+      fov = BACK_CAM.fov + atNet * 3 + wide * 5;
+      tx = px * 0.48 + (calm ? 0 : bx * 0.07);
     } else {
       ({ y: ty, z: tz, lookY, lookZ, fov } = BACK_CAM);
       tx = (calm ? 0 : Math.sin(this.time * 0.25) * 0.5) + bx * 0.08;
     }
 
-    const kx = 1 - Math.exp(-dt * 3.2);
-    const kz = 1 - Math.exp(-dt * 2.6);
+    const kx = 1 - Math.exp(-dt * 5.2);
+    const kz = 1 - Math.exp(-dt * 4);
     base.x += (tx - base.x) * kx;
     base.y += (ty - base.y) * kz;
     base.z += (tz - base.z) * kz;
     base.lookY += (lookY - base.lookY) * kz;
     base.lookZ += (lookZ - base.lookZ) * kz;
     base.fov += (fov - base.fov) * kz;
+    if (follow) {
+      // Keep a sprinting player in frame even on a narrow split or after a
+      // sudden direction change. Move the look target with the camera.
+      base.x = clamp(base.x, px - 4.2, px + 4.2);
+      const pullback = Math.max(0, pz + 9.5 - base.z);
+      base.z += pullback;
+      base.lookZ += pullback;
+    }
 
     const impulse = calm ? 0 : (st?.cameraImpulse || 0);
     const cam = slot.cam;
@@ -1007,13 +1016,17 @@ export class CourtRenderer {
     // Predicted landing target (depth aid), strongest for the receiving side
     if (st.phase === PHASE.RALLY && st.predictedLanding && b?.inPlay) {
       const pulse = calm ? 1 : 0.88 + Math.sin(this.time * 12) * 0.12;
-      const e = this._groundEllipse(st.predictedLanding.x, st.predictedLanding.z, 0.42 * pulse, null, false, W, H);
+      const e = this._groundEllipse(st.predictedLanding.x, st.predictedLanding.z, 0.54 * pulse, null, false, W, H);
       if (e) {
         const mine = slot.seat == null || this._bySeat[slot.seat]?.team === st.predictedLanding.team;
-        ctx.strokeStyle = mine ? 'rgba(227, 240, 74, 0.9)' : 'rgba(255, 255, 255, 0.45)';
+        ctx.strokeStyle = mine ? '#F6FF72' : 'rgba(255, 255, 255, 0.45)';
         ctx.lineWidth = Math.max(1.5, (mine ? 2.6 : 1.6) * sv);
         ctx.beginPath();
         ctx.ellipse(e.x, e.y, e.rx, e.ry, 0, 0, TAU);
+        if (mine) {
+          ctx.fillStyle = 'rgba(250, 255, 100, 0.24)';
+          ctx.fill();
+        }
         ctx.stroke();
       }
     }
@@ -1368,9 +1381,9 @@ export class CourtRenderer {
       if (!p.active || p.seat === slot.seat) continue;
       const head = this.project(p.x, 2.2, p.z, W, H);
       if (!head || head.depth < 3 || head.x < -40 || head.x > W + 40 || head.y < 0 || head.y > H) continue;
-      const fs = clamp(0.3 * head.scale, 10 * sv, 15 * sv);
+      const fs = Math.max(10, clamp(0.3 * head.scale, 10 * sv, 15 * sv));
       setFont(ctx, 850, fs);
-      const serving = st.serverSeat === p.seat && st.phase !== PHASE.LOBBY;
+      const serving = st.serverSeat === p.seat && (st.phase === PHASE.SERVE_READY || st.phase === PHASE.SERVE_TOSS);
       const tw = Math.min(160 * sv, ctx.measureText(p.name || SEAT_TAGS[p.seat]).width) + fs * (serving ? 2.3 : 1.3);
       const th = fs * 1.6;
       const rect = { x: head.x - tw / 2, y: head.y - th - fs * 0.4, w: tw, h: th };

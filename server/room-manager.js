@@ -16,7 +16,7 @@ import {
 
 // Rooms nobody ever joined (or everyone left) are dropped after this long.
 const EMPTY_ROOM_TTL_MS = 90000;
-const PLAY_INPUTS = new Set([MSG.TOSS, MSG.SWING, MSG.BOWL_THROW, MSG.BOWL_AIM, MSG.POSE, MSG.MOVE_NUDGE]);
+const PLAY_INPUTS = new Set([MSG.TOSS, MSG.SWING, MSG.BOWL_THROW, MSG.BOWL_AIM, MSG.POSE, MSG.MOVE, MSG.MOVE_NUDGE]);
 
 const isSeatIndex = (seat) => Number.isInteger(seat) && seat >= 0 && seat < SEAT_DEFS.length;
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -457,6 +457,9 @@ export class GameRoom {
         break;
       case MSG.POSE:
         if (ctrl && this.engine.handlePose) this.engine.handlePose(ctrl.seat, msg.pose);
+        break;
+      case MSG.MOVE:
+        if (ctrl && this.gameId === GAMES.TENNIS.id) this.engine.handleMove(ctrl.seat, msg.right, msg.forward);
         break;
       case MSG.MOVE_NUDGE:
         if (ctrl && this.engine.handleMoveNudge) {

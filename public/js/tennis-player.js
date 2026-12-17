@@ -986,6 +986,8 @@ export function drawTennisPlayer(ctx, W, H, p, st, renderer) {
 
   ctx.restore();
 
-  // ----- name tag (always opaque, readable at phone / split widths) -----
-  drawTag(ctx, W, H, p, st, renderer, fx, foot, s, seatColor, focus);
+  // The renderer labels opponents above their heads and TV players in the HUD.
+  if (focus && !renderer.showEmbeddedHud && H > W * 0.75) {
+    drawTag(ctx, W, H, p, st, renderer, fx, foot, s, seatColor, focus);
+  }
 }
