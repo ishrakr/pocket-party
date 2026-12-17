@@ -213,7 +213,7 @@ export class CourtRenderer {
         this.crowdCheer = Math.max(this.crowdCheer, 0.8);
         if (!calm) this._flash = Math.max(this._flash, 1);
       }
-      this._spawnPop(evt);
+      if (this.showEmbeddedHud) this._spawnPop(evt);
     } else if (evt.type === 'ball_bounce') {
       const inB = evt.inBounds !== false;
       this._spawnDust(evt.x ?? 0, evt.z ?? 0, calm ? 4 : 8, inB);
@@ -298,13 +298,12 @@ export class CourtRenderer {
       text = evt.sweetSpot ? 'PERFECT!' : 'NICE SERVE';
       color = evt.sweetSpot ? HUD.gold : HUD.cyan;
     } else {
-      const side = p.team === TEAMS.BLUE ? 1 : -1;
-      timing = clamp((((evt.z ?? p.z) - p.z) * side) / 1.85, -1, 1);
+      timing = evt.timingOffset;
       if (evt.shotType === SHOT_TYPES.SMASH) { text = 'SMASH!'; color = HUD.red; }
       else if (evt.isLunge) { text = 'STRETCH!'; color = HUD.cyan; }
       else if (evt.sweetSpot) { text = 'PERFECT!'; color = HUD.gold; }
-      else if (Math.abs(timing) < 0.5) { text = 'NICE!'; color = HUD.green; }
-      else { text = timing < 0 ? 'EARLY' : 'LATE'; color = HUD.goldDeep; }
+      else if (evt.timing === 'Early' || evt.timing === 'Late') { text = evt.timing.toUpperCase(); color = HUD.goldDeep; }
+      else { text = 'NICE!'; color = HUD.green; }
     }
     this._pops.push({ seat: evt.seat, text, color, timing, born: this.time });
     if (this._pops.length > 6) this._pops.shift();
@@ -628,7 +627,7 @@ export class CourtRenderer {
     this._drawParticles(ctx, W, H);
     if (st) {
       this._drawTags(ctx, W, H, sv, st, slot);
-      this._drawPops(ctx, W, H, sv, slot);
+      if (this.showEmbeddedHud) this._drawPops(ctx, W, H, sv, slot);
     }
     if (this._flash > 0) {
       ctx.fillStyle = `rgba(255, 255, 255, ${(this._flash * 0.2).toFixed(3)})`;
@@ -1035,7 +1034,7 @@ export class CourtRenderer {
     for (const p of st.players) {
       if (!p.active) continue;
       const own = p.seat === slot.seat;
-      const strike = p.isHuman && p.inStrikeZone && st.phase === PHASE.RALLY && (own || slot.seat == null);
+      const strike = p.isHuman && p.swingCue && st.phase === PHASE.RALLY && (own || slot.seat == null);
       if (!own && !strike) continue;
       const pulse = strike && !calm ? 1 + Math.sin(this.time * 18) * 0.07 : 1;
       const e = this._groundEllipse(p.x, p.z, (strike ? 0.85 : 0.7) * pulse, null, false, W, H);
@@ -1059,7 +1058,12 @@ export class CourtRenderer {
     }
     q.push({ k: -0.05, kind: 3, p: null });
     q.push({ k: 0, kind: 1, p: null });
-    if (st.ball?.visible) q.push({ k: flip ? -st.ball.z : st.ball.z, kind: 2, p: null });
+    if (st.ball?.visible) {
+      const serving = st.phase === PHASE.SERVE_READY || st.phase === PHASE.SERVE_TOSS;
+      const nearServer = serving && slot.seat === st.serverSeat;
+      const depth = flip ? -st.ball.z : st.ball.z;
+      q.push({ k: nearServer ? depth + 0.5 : depth, kind: 2, p: null });
+    }
     q.sort((a, b) => a.k - b.k);
     for (const item of q) {
       if (item.kind === 0) this._drawPlayer(ctx, W, H, sv, item.p, st, slot);
@@ -1228,7 +1232,7 @@ export class CourtRenderer {
 
     const bp = this.project(b.x, b.y, b.z, W, H);
     if (!bp) return;
-    const r = Math.max(2.5 + 2.5 * sv, 0.15 * bp.scale);
+    const r = Math.max(this.showEmbeddedHud ? 3 : 5, 2.5 + 2.5 * sv, 0.15 * bp.scale);
     const blazing = b.inPlay && (b.shotType === SHOT_TYPES.SMASH || b.shotType === SHOT_TYPES.ROCKET_SERVE);
     if (blazing) {
       const glow = ctx.createRadialGradient(bp.x, bp.y, r * 0.5, bp.x, bp.y, r * 2.8);
@@ -1261,7 +1265,7 @@ export class CourtRenderer {
     const server = this._bySeat[st.serverSeat];
     if (st.phase === PHASE.SERVE_TOSS && (slot.seat === st.serverSeat || (slot.seat == null && server?.isHuman))) {
       const sw = clamp(b.sweetSpotWindow || 0, 0, 1);
-      const hot = sw > 0.7;
+      const hot = server?.swingCue;
       const ring = r * (1.5 + (1 - sw) * 3.2);
       ctx.strokeStyle = 'rgba(30, 50, 70, 0.25)';
       ctx.lineWidth = Math.max(2, 4.5 * sv);
@@ -1275,8 +1279,8 @@ export class CourtRenderer {
     } else if (st.phase === PHASE.RALLY && b.inPlay) {
       const focus = slot.seat != null ? this._bySeat[slot.seat] : null;
       const strike = focus
-        ? focus.isHuman && focus.inStrikeZone
-        : slot.kind === 'neutral' && st.players.some((p) => p.active && p.isHuman && p.inStrikeZone);
+        ? focus.isHuman && focus.swingCue
+        : slot.kind === 'neutral' && st.players.some((p) => p.active && p.isHuman && p.swingCue);
       if (strike) {
         const pulse = calm ? 1 : 0.88 + Math.sin(this.time * 20) * 0.12;
         const halo = Math.max(r * 2, 0.34 * bp.scale) * pulse;
@@ -1291,6 +1295,7 @@ export class CourtRenderer {
   }
 
   _swingPill(ctx, x, y, sv, calm) {
+    if (!this.showEmbeddedHud) sv = Math.max(sv, 1.05);
     const k = calm ? 1 : 1 + Math.sin(this.time * 14) * 0.05;
     const w = 74 * sv * k;
     const h = 24 * sv * k;
@@ -1494,8 +1499,8 @@ export class CourtRenderer {
     if (st.phase !== PHASE.SERVE_READY || st.countdown) return null;
     const srv = this._bySeat[st.serverSeat];
     if (!srv?.isHuman) return null;
-    if (slot.kind === 'player') return slot.seat === srv.seat ? 'Flick up to toss your serve' : null;
-    if (slot.kind === 'neutral') return `${srv.name} to serve — flick up to toss`;
+    if (slot.kind === 'player') return slot.seat === srv.seat ? 'Tap or flick up to toss' : null;
+    if (slot.kind === 'neutral') return `${srv.name} to serve — tap or flick up`;
     return null;
   }
 

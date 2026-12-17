@@ -246,6 +246,75 @@ function placeBallNear(engine, player, dx, dz, y = 1.0) {
 }
 
 describe('TennisEngine strike cue and point-over guards', () => {
+  it('leads a return by enough time to react while enforcing the service bounce', () => {
+    const dt = 0.72 / 60;
+    for (const delay of [0, 0.25, 0.33, 0.42]) {
+      for (const aim of [-0.8, 0, 0.8]) {
+        const events = [];
+        const engine = new TennisEngine({ onEvent: (event) => events.push(event) });
+        for (const seat of [0, 1]) engine.setSeatPlayer(seat, { isHuman: true });
+        engine.startMatch();
+        engine.handleToss(0);
+        advance(engine, 0.58, dt);
+        engine.handleSwing(0, { power: 0.82, aim });
+        let responseAt = -1;
+        for (let i = 0; i < 180 && engine.rallyCount === 0; i++) {
+          const players = engine.getSnapshot().players;
+          assert.equal(players[0].swingCue, false);
+          if (responseAt === -1 && players[1].swingCue) responseAt = i + Math.round(delay * 60);
+          if (i === responseAt) engine.handleSwing(1, { power: 0.8 });
+          engine.tick(dt);
+        }
+        assert.equal(engine.rallyCount, 1, `aim ${aim}, response ${delay}s`);
+        const bounce = events.findIndex((e) => e.type === 'ball_bounce');
+        const hit = events.findIndex((e) => e.type === 'ball_hit' && e.seat === 1);
+        assert.ok(bounce >= 0 && hit > bounce);
+        assert.equal(engine.getSnapshot().players[1].madeContact, true);
+        assert.ok(Math.abs(events[hit].timingOffset) <= 1);
+        assert.equal(engine.handleSwing(1, { power: 0.8 }), false);
+        assert.equal(engine.players[1].pendingSwing, null);
+      }
+    }
+  });
+
+  it('distinguishes a queued swing and a missed stroke from real contact', () => {
+    const events = [];
+    const engine = rallyEngine(events);
+    const blue = engine.players[0];
+    placeBallNear(engine, blue, 0, -8, 2);
+    engine.ball.vz = 8;
+    assert.equal(engine.handleSwing(0, { power: 0.8 }), true);
+    const queued = engine.getSnapshot().players[0];
+    assert.equal(queued.prepared, true);
+    assert.equal(queued.swingCue, false);
+    assert.equal(queued.madeContact, false);
+    assert.equal(engine.handleSwing(0, { power: 0.6 }), false);
+    advance(engine, 0.32);
+    assert.equal(engine.getSnapshot().players[0].prepared, false);
+    const misses = events.filter((e) => e.type === 'swing_miss');
+    assert.equal(misses.length, 1);
+    assert.equal(misses[0].early, true);
+  });
+
+  it('steers serves in screen space on both sides of the court', () => {
+    for (const seat of [0, 1]) {
+      for (const point of [0, 1]) {
+        const landings = [-0.8, 0.8].map((aim) => {
+          const engine = new TennisEngine();
+          engine.startMatch();
+          engine.serverSeat = seat;
+          engine.points[0] = point;
+          engine._prepareServe();
+          engine.handleToss(seat);
+          advance(engine, 0.45);
+          engine.handleSwing(seat, { aim, power: 0.7 });
+          return engine.predictedLanding.x * (seat === 0 ? 1 : -1);
+        });
+        assert.ok(landings[0] < landings[1]);
+      }
+    }
+  });
+
   it('lights the strike cue exactly where a swing would connect', () => {
     const engine = rallyEngine();
     const blue = engine.players[0];

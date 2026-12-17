@@ -51,6 +51,7 @@ export class BowlingRenderer {
   updateState(state) {
     const previous = this.state;
     this.state = state;
+    this.receivedAt = performance.now();
     this._players.length = 0;
     this._bowler = null;
     for (const player of state?.players ?? []) {
@@ -170,7 +171,19 @@ export class BowlingRenderer {
     const H = this.canvas.height;
     if (W <= 0 || H <= 0) return;
     const s = Math.min(W / 1280, H / 720);
-    const st = this.state;
+    let st = this.state;
+    // Fill the gaps between network frames on the approach. Stop predicting
+    // before the pins, where a collision can change the ball's direction.
+    if (st?.phase === ROLLING && st.ball.inPlay && st.ball.z > HEADPIN_Z + 1) {
+      const age = clamp((performance.now() - this.receivedAt) / 1000, 0, 0.06);
+      const ball = st.ball;
+      st = { ...st, ball: {
+        ...ball,
+        x: ball.x + ball.vx * age,
+        z: ball.z + ball.vz * age,
+        rotAngle: ball.rotAngle + Math.hypot(ball.vx, ball.vz) * age / BALL_RADIUS
+      } };
+    }
 
     this.time += dt;
     this._updateCamera(st, dt);
@@ -484,13 +497,16 @@ export class BowlingRenderer {
     if (ball) this._drawBall(ctx, W, H, ball);
 
     const bowler = this._bowler;
-    if (phase === AIMING && bowler) {
-      this._drawBowler(ctx, W, H, bowler, st.aimX ?? bowler.x, 0.23, phase, false, st.ball?.rotAngle);
-    } else if (phase === ROLLING && bowler?.swingTimer > 0) {
+    if (bowler && (phase === AIMING || (phase === ROLLING && bowler.swingTimer > 0))) {
+      // Stand beside the line so the ball hand lines up with the guide. Step
+      // through the release instead of sliding across the lane and vanishing.
       const side = bowler.handedness === 'left' ? -1 : 1;
-      const x = bowler.x ?? st.aimX ?? 0;
-      const progress = 1 - clamp(bowler.swingTimer / (bowler.swingDuration || 0.45), 0, 1);
-      this._drawBowler(ctx, W, H, bowler, x + (side * 0.92 - x) * ease.outCubic(progress * 2.6), 0.23, phase);
+      const x = (st.aimX ?? bowler.x) - side * 0.36;
+      const progress = phase === AIMING ? 0 : 1 - clamp(bowler.swingTimer / bowler.swingDuration, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = 1 - ease.outCubic(clamp((progress - 0.52) / 0.48, 0, 1));
+      this._drawBowler(ctx, W, H, bowler, x, 0.23 - 0.32 * progress, phase, false, st.ball?.rotAngle);
+      ctx.restore();
     } else if (phase === LOBBY || phase === MATCH_OVER) {
       const winners = st.winnerSeats;
       for (let i = 0; i < this._players.length; i++) {
@@ -653,7 +669,7 @@ export class BowlingRenderer {
     });
 
     if (aiming) {
-      const bx = foot.x + side * 0.26 * s;
+      const bx = foot.x + side * 0.36 * s;
       const by = body.shoulderY + 0.12 * v;
       const r = BALL_RADIUS * 1.32 * s;
       this._drawArm(ctx, foot.x - body.bodyW * 0.62, body.shoulderY, bx - r * 0.81, by + r * 0.4, s, color, skin);
@@ -734,7 +750,7 @@ export class BowlingRenderer {
       if (this.pov === bowler.seat) {
         this._drawYourTurn(ctx, W, H, s, color, bowler.isHuman);
       } else if (bowler.isHuman) {
-        drawPrompt(ctx, W, H, s, `${bowler.name}: swing forward to bowl`, this.time, color);
+        drawPrompt(ctx, W, H, s, `${bowler.name}: swing or swipe up to roll`, this.time, color);
       }
     }
     drawCallout(ctx, W, H, s, st.callout, st.clock);

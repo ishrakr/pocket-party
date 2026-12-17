@@ -78,7 +78,7 @@ const O_SLUMP = [-0.32, 0.5, 0.05];
 const RACKET = { butt: -0.08, throat: 0.3, base: 0.34, center: 0.62, tip: 0.9, half: 0.2 };
 const TRAIL_LIFE = 0.28;
 const TRAIL_MAX = 20;
-const RECOVER = 0.5;
+const RECOVER = 0.26;
 
 // Scratch buffers (single-threaded, reused every call).
 const tmpA = [0, 0, 0, 0, 0, 0];
@@ -199,12 +199,15 @@ function updateFx(fx, p, st, renderer, time, reduced) {
   fx.phase += speed * dt * 3.1 + (speed < 0.3 ? 0 : dt * 2.5);
 
   // Swing detection: the engine resets swingTimer to swingDuration on every hit.
-  const timer = p.swingTimer || 0;
+  const timer = p.prepared ? 0 : p.swingTimer || 0;
   const dur = p.swingDuration > 0 ? p.swingDuration : 0.34;
   if (timer > 0 && (fx.prevTimer <= 0 || timer > fx.prevTimer + 0.02)) {
-    fx.swingT0 = time - (dur - timer);
-    fx.swingDur = dur;
+    // The ball is already leaving the racket on the contact snapshot. A
+    // prepared stroke has done its wind-up, so go straight into the hit.
     fx.swingKind = swingKind(p.swingSide);
+    const contact = p.madeContact ? SWING_KEYS[fx.swingKind].contact : 0;
+    fx.swingT0 = time - (dur - timer) - dur * contact;
+    fx.swingDur = dur;
     fx.swingPower = p.swingPower || 0;
   }
   fx.prevTimer = timer;
@@ -213,7 +216,7 @@ function updateFx(fx, p, st, renderer, time, reduced) {
   const since = time - fx.phaseT0;
 
   // ----- body motion: bob, hop, crouch -----
-  const inZone = Boolean(p.inStrikeZone);
+  const inZone = Boolean(p.swingCue || p.prepared || p.inStrikeZone);
   const lunge = Boolean(p.isLunge);
   const swingEl = fx.swingT0 >= 0 ? time - fx.swingT0 : 99;
   const swinging = swingEl < fx.swingDur + RECOVER;
@@ -279,7 +282,7 @@ function updateFx(fx, p, st, renderer, time, reduced) {
     if (inZone && !swinging) {
       const bx = st?.ball?.x ?? p.x;
       const side = (bx - p.x) * L >= 0 ? SWING_KEYS.forehand : SWING_KEYS.backhand;
-      blend(base, base, side.wind, 0.5);
+      blend(base, base, side.wind, p.prepared ? 0.95 : 0.58);
     }
   }
 
@@ -306,7 +309,7 @@ function updateFx(fx, p, st, renderer, time, reduced) {
         targetOff[1] = O_READY[1] + 0.15 * w;
         targetOff[2] = O_READY[2] - 0.1 * w;
       }
-      fx.flash = sat(1 - Math.abs(u - c - 0.05) / 0.18);
+      fx.flash = p.madeContact ? sat(1 - Math.abs(u - c - 0.05) / 0.18) : 0;
     } else {
       rate = 10;
       const r = easeInOut((swingEl - fx.swingDur) / RECOVER);
@@ -711,7 +714,7 @@ export function drawTennisPlayer(ctx, W, H, p, st, renderer) {
   const L = handSign * sideSign;
   const F = -sideSign;
   const rec = celebrationInfo(p, st);
-  const inZone = Boolean(p.isHuman && p.inStrikeZone);
+  const inZone = Boolean(p.isHuman && p.swingCue && st.phase === PHASE.RALLY);
   const since = time - fx.phaseT0;
   const speed = Math.hypot(fx.svx, fx.svz);
 
@@ -727,8 +730,8 @@ export function drawTennisPlayer(ctx, W, H, p, st, renderer) {
   // ----- occlusion-aware transparency: keep the ball visible through near-camera avatars -----
   let alphaTarget = 1;
   const ball = st?.ball;
-  if (nearCam && ball?.visible) {
-    if (ball.inPlay) alphaTarget = 0.94;
+  if (nearCam && ball?.visible && ball.inPlay) {
+    alphaTarget = 0.94;
     const bp = renderer.project(ball.x, ball.y, ball.z, W, H);
     if (bp && bp.depth > foot.depth - 0.3) {
       const dxn = Math.abs(bp.x - foot.x) / (0.62 * s);

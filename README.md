@@ -20,7 +20,7 @@ Play motion-controlled tennis and bowling on phones, browsers and TVs. The serve
   - **Automatic Court Positioning**: No joystick needed — your athlete runs intelligently toward incoming shots so you keep your eyes on the TV and focus purely on swing timing, spin, and placement!
   - **Full Motion Racket IMU Detection (`DeviceMotionEvent` & `DeviceOrientationEvent`)**:
     - Flick phone **UP** to toss your serve, then swing at the **Golden Sweet-Spot Apex** for a **120+ MPH Rocket Serve!**
-    - Early / center / late swing timing steers shots cross-court, down-the-line, or angled wide.
+    - The gold ring cues the swing slightly before contact. Aim left or right to place the ball; timing also affects direction. An early swing can be buffered, but a serve still has to bounce before the return.
     - Forehand vs Backhand detection, upward scoop **Lob**, downward **Power Smash**, wrist-twist **Topspin / Slice**, **Calibration**, and **Haptic Rumble (`navigator.vibrate`)** on hits & smashes.
     - Live 20 Hz phone orientation streams straight to your character's 3D racket on the TV!
   - **Desktop / Touch Swipe & Keyboard Support**: Built-in interactive swipe racket pad + keyboard controls (`Space`, `W/A/S/D`, `Shift`) + an instant **Split-Screen Demo (`/demo.html`)** so you can play or test multiplayer on any device.
@@ -58,7 +58,7 @@ npm run start:https
 The server prints your exact LAN HTTPS URL (e.g. `https://192.168.1.42:3443`).
 1. Open that HTTPS URL on your phone (accept the local self-signed dev certificate once).
 2. Choose **Google Cast** or **AirPlay** under **Private room**, then tap the corresponding option on the phone to open the device picker.
-3. Tap **Turn on motion** when prompted by iOS/Android, hold your phone pointing at the TV, tap the recenter (target) button, and swing!
+3. Hold your phone still in your playing position, tap **Turn on motion** and allow sensor access. The phone button toggles motion during play. Tap the target to recenter; adjust **Swing sensitivity** in Settings for smaller or firmer strokes.
 4. Friends scan the **QR Code** on the TV to join as Player 2, 3, or 4!
 
 ### 3. Optional: Native Google Cast Custom Web Receiver App ID
@@ -135,12 +135,12 @@ Keys work anywhere on the page, even if a phone frame has focus. Click a phone t
 |---|---|---|---|
 | **Serve Toss** | Flick phone upward | Tap or swipe up | `Space` |
 | **Power / Rocket Serve** | Swing forward at Golden Apex | Swipe fast at Golden Apex | `Shift + Space` |
-| **Forehand / Backhand** | Natural forehand/backhand swing | Swipe right / left | `Space` (+ `A`/`D` aim) |
+| **Forehand / Backhand** | Natural forehand/backhand swing | Swipe toward your target | `Space` (+ `A`/`D` aim) |
 | **Topspin / Slice** | Roll wrist forward / under | Swipe up-forward / down-across (or tap modifier) | `Space` / `S + Space` |
-| **High Lob** | Upward scoop swing | Long swipe straight up (or tap Lob) | `W + Space` |
+| **High Lob** | Upward scoop swing | Slow, long swipe straight up (or tap Lob) | `W + Space` |
 | **Overhead Smash** | Fast downward chop on high ball | Fast downward swipe | `Shift + Space` |
 | **Bowl** | Swing forward | Tap, or swipe up to throw with power | `Space` / `Enter` (`Shift` for a harder throw) |
-| **Move on the lane** | Lane slider or `‹ ›` buttons | Lane slider or `‹ ›` buttons | `A` / `D` or `←` / `→` |
+| **Aim on the lane** | Tilt gently to steer, target to recenter | Drag sideways, use the slider or `‹ ›` | `A` / `D` or `←` / `→` |
 | **Hook** | Hook left / Straight / Hook right buttons | Same | Phone buttons |
 
 ---

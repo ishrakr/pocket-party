@@ -48,6 +48,34 @@ describe('ISO 18004 QR Code Generator', () => {
 });
 
 describe('IMU SwingDetector classification and debouncing', () => {
+  it('counts one stroke per follow-through across sensor rates and rearms after a quiet grip', () => {
+    for (const hz of [20, 60, 100]) {
+      const detector = new SwingDetector();
+      const strokes = [];
+      for (let i = 0; i < hz * 2; i++) {
+        const t = i * 1000 / hz;
+        const ax = t < 900 || t > 1250 ? -14 : 0;
+        const swing = detector.processSample({ t, ax, hasLinear: true });
+        if (swing) strokes.push(swing);
+      }
+      assert.equal(strokes.length, 2, `${hz} Hz`);
+      assert.ok(strokes.every((s) => s.power >= 0.5 && s.power < 1));
+    }
+  });
+
+  it('ignores gravity at first grip, sideways bowling motion and countdown follow-through', () => {
+    const detector = new SwingDetector();
+    for (let t = 0; t < 300; t += 20) {
+      assert.equal(detector.processSample({ t, ay: 9.81, isServeReady: true, hasLinear: false }), null);
+    }
+    const sample = (t, ax, az, blocked = false) => detector.processSample({ t, ax, az, blocked, mode: 'bowl', hasLinear: true });
+    for (let t = 300; t < 550; t += 20) assert.equal(sample(t, 20, 0), null);
+    for (let t = 560; t < 1100; t += 20) assert.equal(sample(t, 0, 22, t < 720), null);
+    for (let t = 1100; t < 1250; t += 20) assert.equal(sample(t, 0, 0), null);
+    assert.equal(sample(1260, 0, 18), null);
+    assert.equal(sample(1300, 0, 17)?.kind, 'swing');
+  });
+
   it('detects upward flick as serve toss when isServeReady is true', () => {
     const det = new SwingDetector({ handedness: 'right' });
     const res = det.processSample({

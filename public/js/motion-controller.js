@@ -6,11 +6,18 @@ export class SwingDetector {
   constructor(options = {}) {
     this.handedness = options.handedness || 'right';
     this.sensitivity = options.sensitivity ?? 1.0; // 0.6 (firm) .. 1.4 (light)
-    this.cooldownMs = options.cooldownMs ?? 270;
-    this.peakWindowMs = options.peakWindowMs ?? 55;
+    this.cooldownMs = options.cooldownMs ?? 230;
+    this.peakWindowMs = options.peakWindowMs ?? 38;
+    this.reset();
+  }
 
-    this.lastTriggerAt = -1000;
-    this.gravity = { x: 0, y: 0, z: 9.81 }; // Low-pass gravity estimate for devices lacking linear accel
+  reset() {
+    this.lastTriggerAt = -Infinity;
+    this.lastSampleAt = -Infinity;
+    this.energy = 0;
+    this.gravity = null;
+    this.armed = true;
+    this.quietSince = null;
     this._activePeak = null;
   }
 
@@ -30,13 +37,18 @@ export class SwingDetector {
    */
   processSample(sample) {
     const t = sample.t ?? 0;
+    const elapsed = t - this.lastSampleAt;
+    if (elapsed > 220 || elapsed < 0) this.reset();
+    this.lastSampleAt = t;
     let ax = sample.ax || 0;
     let ay = sample.ay || 0;
     let az = sample.az || 0;
 
     // If device only gives accelerationIncludingGravity, subtract low-pass gravity estimate
     if (!sample.hasLinear) {
-      const alpha = 0.82;
+      // Start at the actual grip, including upright and left-handed holds.
+      this.gravity ??= { x: ax, y: ay, z: az };
+      const alpha = Math.exp(-Math.max(0, elapsed) / 130);
       this.gravity.x = alpha * this.gravity.x + (1 - alpha) * ax;
       this.gravity.y = alpha * this.gravity.y + (1 - alpha) * ay;
       this.gravity.z = alpha * this.gravity.z + (1 - alpha) * az;
@@ -53,12 +65,23 @@ export class SwingDetector {
     const rotMag = Math.hypot(gx, gy, gz);
     // Combined swing energy (handles both fast wrist flicks and full-arm swings!)
     const energy = linMag + rotMag * 0.032;
+    const triggerThreshold = 10.5 / this.sensitivity;
+    const tossThreshold = 7.6 / this.sensitivity;
+    this.energy = clamp(energy * this.sensitivity / 29, 0, 1);
 
-    const triggerThreshold = 12.2 / this.sensitivity;
-    const tossThreshold = 8.4 / this.sensitivity;
-
-    // Inside cooldown after last trigger?
-    if (t - this.lastTriggerAt < this.cooldownMs) {
+    // A long follow-through is one stroke. Require quiet samples before
+    // arming again, including when a countdown ends mid-gesture.
+    if (sample.blocked || (this._activePeak && this._activePeak.mode !== sample.mode)) {
+      this._activePeak = null;
+      if (energy >= triggerThreshold * 0.52) this.armed = false;
+    }
+    if (!this.armed) {
+      if (energy < triggerThreshold * 0.52) this.quietSince ??= t;
+      else this.quietSince = null;
+      if (this.quietSince === null || t - this.quietSince < 65) return null;
+      this.armed = true;
+    }
+    if (sample.blocked || t - this.lastTriggerAt < this.cooldownMs) {
       return null;
     }
 
@@ -67,39 +90,41 @@ export class SwingDetector {
       const upwardLift = ay + Math.max(0, az) * 0.45;
       if (upwardLift > tossThreshold && linMag > tossThreshold * 0.95) {
         this.lastTriggerAt = t;
+        this.armed = false;
+        this.quietSince = null;
         return {
           kind: 'toss',
           power: clamp(upwardLift / 18, 0.4, 1.0),
           peakMag: upwardLift
         };
       }
+      return null;
     }
 
-    // Start peak accumulation window when threshold crossed
+    // Tilting sideways to line up a bowl must not release it. The forward
+    // arc can register on either y or z depending on how the phone is held.
+    const forward = Math.hypot(ay, az) + Math.abs(gx) * 0.032;
     if (!this._activePeak) {
+      if (sample.mode === 'bowl' && (forward < triggerThreshold * 0.8 || forward < Math.abs(ax))) return null;
       if (energy >= triggerThreshold) {
         this._activePeak = {
           startT: t,
+          mode: sample.mode,
           bestEnergy: energy,
-          ax, ay, az,
-          gx, gy, gz,
-          linMag, rotMag
+          ax, ay, gx, gy, gz
         };
       }
       return null;
     }
 
-    // Track strongest sample during the short peak capture window (~55ms)
+    // Track the strongest sample before the follow-through reverses direction.
     if (energy > this._activePeak.bestEnergy) {
       this._activePeak.bestEnergy = energy;
       this._activePeak.ax = ax;
       this._activePeak.ay = ay;
-      this._activePeak.az = az;
       this._activePeak.gx = gx;
       this._activePeak.gy = gy;
       this._activePeak.gz = gz;
-      this._activePeak.linMag = linMag;
-      this._activePeak.rotMag = rotMag;
     }
 
     if (t - this._activePeak.startT < this.peakWindowMs) {
@@ -110,8 +135,10 @@ export class SwingDetector {
     const pk = this._activePeak;
     this._activePeak = null;
     this.lastTriggerAt = t;
+    this.armed = false;
+    this.quietSince = null;
 
-    const power = clamp((pk.bestEnergy - triggerThreshold * 0.55) / (30 / this.sensitivity), 0.25, 1.0);
+    const power = clamp(0.43 + (pk.bestEnergy * this.sensitivity - 10.5) / 33, 0.42, 1);
 
     // Forehand vs Backhand from lateral swing impulse + yaw rotation & handedness
     const lateralSignal = pk.ax + pk.gz * 0.025;
@@ -133,7 +160,7 @@ export class SwingDetector {
     const spin = clamp(((pk.gy * rollSign) / 380) + (pk.ay * 0.022), -1, 1);
 
     // Aim steering from swing trajectory angle
-    const aim = clamp((pk.ax * 0.032) + (pk.gz * 0.0012), -0.95, 0.95);
+    const aim = clamp((pk.ax * 0.021) + (pk.gz * 0.0008), -0.85, 0.85);
 
     return {
       kind: 'swing',
@@ -158,16 +185,18 @@ export class PhoneMotionController {
     this.onPose = options.onPose || (() => {});
     this.onSensorState = options.onSensorState || (() => {});
     this.isServeReadyFn = options.isServeReadyFn || (() => false);
+    this.inputMode = options.inputMode || (() => 'tennis');
 
     this.sensorActive = false;
     this.permissionState = 'prompt'; // 'prompt' | 'granted' | 'denied' | 'unavailable'
-    this.calibration = { alpha: 0, beta: 0, gamma: 0 };
-    this.lastRawOrientation = { alpha: 0, beta: 0, gamma: 0 };
+    this.calibration = null;
+    this.lastRawOrientation = null;
     this.lastPoseSent = 0;
     this.lastEnergy = 0;
 
     this._boundMotion = (e) => this._onDeviceMotion(e);
     this._boundOrientation = (e) => this._onDeviceOrientation(e);
+    this._boundReset = () => this._resetGrip();
   }
 
   static isSensorSupported() {
@@ -181,6 +210,7 @@ export class PhoneMotionController {
   }
 
   async enableSensors() {
+    if (this.sensorActive || this.listening) return true;
     if (!PhoneMotionController.isSensorSupported()) {
       this.permissionState = 'unavailable';
       this.onSensorState({ active: false, permission: 'unavailable', reason: 'No motion sensor API in this browser' });
@@ -211,24 +241,48 @@ export class PhoneMotionController {
       return false;
     }
 
+    this._resetGrip();
+    this.listening = true;
     window.addEventListener('devicemotion', this._boundMotion, { passive: true });
     window.addEventListener('deviceorientation', this._boundOrientation, { passive: true });
-
-    this.sensorActive = true;
-    this.permissionState = 'granted';
-    this.onSensorState({ active: true, permission: 'granted' });
+    window.addEventListener('orientationchange', this._boundReset);
+    document.addEventListener('visibilitychange', this._boundReset);
+    this.onSensorState({ active: false, permission: 'checking' });
+    this.sampleTimeout = setTimeout(() => {
+      if (!this.sensorActive) this.disableSensors('No motion readings received');
+    }, 2600);
     return true;
   }
 
-  disableSensors() {
+  disableSensors(reason) {
+    clearTimeout(this.sampleTimeout);
     window.removeEventListener('devicemotion', this._boundMotion);
     window.removeEventListener('deviceorientation', this._boundOrientation);
+    window.removeEventListener('orientationchange', this._boundReset);
+    document.removeEventListener('visibilitychange', this._boundReset);
+    this.listening = false;
     this.sensorActive = false;
-    this.onSensorState({ active: false, permission: this.permissionState });
+    this.permissionState = reason ? 'unavailable' : 'off';
+    this._resetGrip();
+    this.onPose({ pitch: 0, roll: 0, yaw: 0 });
+    this.onSensorState({ active: false, permission: this.permissionState, reason });
+  }
+
+  _resetGrip() {
+    this.lastRawOrientation = null;
+    this.calibration = null;
+    this.filteredPose = { pitch: 0, roll: 0, yaw: 0 };
+    this.lastEnergy = 0;
+    this.detector.reset();
+    this.settleUntil = performance.now() + 320;
   }
 
   calibrate() {
-    this.calibration = { ...this.lastRawOrientation };
+    this.calibration = this.lastRawOrientation;
+    this.filteredPose = { pitch: 0, roll: 0, yaw: 0 };
+    this.detector.reset();
+    this.settleUntil = performance.now() + 320;
+    this.onPose(this.filteredPose);
     this.vibrate('toss');
   }
 
@@ -243,27 +297,38 @@ export class PhoneMotionController {
   _onDeviceMotion(evt) {
     const lin = evt.acceleration;
     const grav = evt.accelerationIncludingGravity;
-    const hasLinear = Boolean(lin && (lin.x !== null || lin.y !== null || lin.z !== null));
+    const hasLinear = lin && [lin.x, lin.y, lin.z].some(Number.isFinite);
     const acc = hasLinear ? lin : grav;
-    if (!acc) return;
+    if (!acc || ![acc.x, acc.y, acc.z].some(Number.isFinite) || document.hidden) return;
+    if (!this.sensorActive) {
+      clearTimeout(this.sampleTimeout);
+      this.sensorActive = true;
+      this.permissionState = 'granted';
+      this.onSensorState({ active: true, permission: 'granted' });
+    }
 
     const rot = evt.rotationRate || {};
+    const mode = this.inputMode();
+    const now = performance.now();
+    const angle = (window.screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180;
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
     const sample = {
-      t: performance.now(),
-      ax: acc.x || 0,
-      ay: acc.y || 0,
+      t: now,
+      mode,
+      blocked: !mode || now < this.settleUntil,
+      ax: (acc.x || 0) * c + (acc.y || 0) * s,
+      ay: (acc.y || 0) * c - (acc.x || 0) * s,
       az: acc.z || 0,
       hasLinear,
-      gx: rot.beta || 0,
-      gy: rot.gamma || 0,
+      gx: (rot.beta || 0) * c + (rot.gamma || 0) * s,
+      gy: (rot.gamma || 0) * c - (rot.beta || 0) * s,
       gz: rot.alpha || 0,
       isServeReady: Boolean(this.isServeReadyFn())
     };
 
-    const rawMag = Math.hypot(sample.ax, sample.ay, sample.az);
-    this.lastEnergy = clamp(rawMag / 28, 0, 1);
-
     const result = this.detector.processSample(sample);
+    this.lastEnergy = this.detector.energy;
     if (!result) return;
 
     if (result.kind === 'toss') {
@@ -274,7 +339,7 @@ export class PhoneMotionController {
   }
 
   _onDeviceOrientation(evt) {
-    if (evt.beta === null && evt.gamma === null) return;
+    if (document.hidden || ![evt.beta, evt.gamma].some(Number.isFinite)) return;
     this.lastRawOrientation = {
       alpha: evt.alpha || 0,
       beta: evt.beta || 0,
@@ -282,26 +347,31 @@ export class PhoneMotionController {
     };
 
     const now = performance.now();
+    this.calibration ??= this.lastRawOrientation;
     if (now - this.lastPoseSent < 50) return; // 20Hz live racket tilt
+    const smoothing = 1 - Math.exp(-(now - this.lastPoseSent) / 85);
     this.lastPoseSent = now;
-
-    const dPitch = ((this.lastRawOrientation.beta - this.calibration.beta) * Math.PI) / 180;
-    const dRoll = ((this.lastRawOrientation.gamma - this.calibration.gamma) * Math.PI) / 180;
-    let dYawDeg = this.lastRawOrientation.alpha - this.calibration.alpha;
-    if (dYawDeg > 180) dYawDeg -= 360;
-    if (dYawDeg < -180) dYawDeg += 360;
-    const dYaw = (dYawDeg * Math.PI) / 180;
-
-    this.onPose({
-      pitch: Number(clamp(dPitch, -1.4, 1.4).toFixed(2)),
-      roll: Number(clamp(dRoll, -1.4, 1.4).toFixed(2)),
-      yaw: Number(clamp(dYaw, -1.4, 1.4).toFixed(2))
-    });
+    const delta = (key) => ((this.lastRawOrientation[key] - this.calibration[key] + 540) % 360 - 180) * Math.PI / 180;
+    const angle = (window.screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180;
+    const pitch = delta('beta');
+    const roll = delta('gamma');
+    const pose = {
+      pitch: pitch * Math.cos(angle) + roll * Math.sin(angle),
+      roll: roll * Math.cos(angle) - pitch * Math.sin(angle),
+      yaw: delta('alpha')
+    };
+    for (const key of Object.keys(pose)) {
+      const target = Math.abs(pose[key]) < 0.045 ? 0 : clamp(pose[key], -1.4, 1.4);
+      this.filteredPose[key] += (target - this.filteredPose[key]) * smoothing;
+      pose[key] = Number(this.filteredPose[key].toFixed(2));
+    }
+    if (this.sensorActive) this.onPose(pose);
   }
 
   vibrate(patternName) {
     if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
     const patterns = {
+      ready: [10],
       toss: [14],
       hit: [28],
       sweet_spot: [22, 22, 42],

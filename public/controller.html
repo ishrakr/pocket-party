@@ -39,7 +39,7 @@
   <main class="ctrl-main">
     <div id="sensor-banner" class="ctrl-banner">
       <svg class="icon ctrl-banner-icon" aria-hidden="true"><use href="/icons.svg#i-motion"/></svg>
-      <p id="sensor-banner-text">Turn on motion to swing your phone like a racket.</p>
+      <p id="sensor-banner-text">Hold still in your playing position, then turn on motion.</p>
       <button id="btn-enable-sensors" class="btn btn-primary btn-sm" type="button">Turn on motion</button>
     </div>
 
@@ -179,7 +179,7 @@
           <span class="start-btn-shine" aria-hidden="true"></span>
           <span id="start-label">Start tennis</span>
         </button>
-        <p id="ctrl-lobby-tip" class="hint">Hold the phone like a racket handle. Flick up to serve, swing to hit.</p>
+        <p id="ctrl-lobby-tip" class="hint">Tap or flick up to toss. Tap or swing when the ring turns gold.</p>
       </div>
     </section>
 
@@ -308,12 +308,14 @@
       </div>
 
       <div class="action-row" style="--i:5">
-        <span class="action-spacer" aria-hidden="true"></span>
+        <button id="btn-motion" class="icon-btn ctrl-round-btn" type="button" title="Turn on motion" aria-label="Turn on motion" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-motion"/></svg>
+        </button>
         <button id="btn-tap-action" class="a-btn" type="button">
           <span class="a-btn-letter" aria-hidden="true">A</span>
           <span id="a-btn-label" class="a-btn-label">Swing</span>
         </button>
-        <button id="btn-calibrate" class="icon-btn ctrl-round-btn" type="button" title="Recenter motion" aria-label="Recenter motion">
+        <button id="btn-calibrate" class="icon-btn ctrl-round-btn" type="button" title="Recenter motion" aria-label="Recenter motion" disabled>
           <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-target"/></svg>
         </button>
       </div>
@@ -421,6 +423,7 @@
         <div class="field">
           <label class="label settings-label" for="input-sensitivity">Swing sensitivity <span id="sens-val" class="sens-val">1.00×</span></label>
           <input id="input-sensitivity" class="ctrl-range" type="range" min="0.6" max="1.45" step="0.05" value="1.0">
+          <p class="note">Raise sensitivity for smaller swings. Lower it if motion triggers too easily. Hold still between swings and use the target button to recenter.</p>
         </div>
         <label class="switch-row">
           <span>Play hit sounds on this phone</span>

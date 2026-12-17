@@ -20,8 +20,7 @@ const isSeat = (seat) => Number.isInteger(seat) && seat >= 0 && seat < SEAT_DEFS
 const SWING_ELEVATIONS = new Set(['flat', 'lob', 'smash', 'toss']);
 const SWING_SIDES = new Set(['forehand', 'backhand', 'auto']);
 
-// One strike envelope shared by the hit check and the phone/TV "swing now" cue,
-// so the cue is lit exactly when a swing would connect.
+// Physical reach at contact, distinct from the advance cue on phones and TVs.
 const STRIKE_REACH = { x: 2.75, z: 2.85, radius: 3.15, height: 3.9 };
 
 const GRAVITY = 11.2; // Tuned for satisfying arcade tennis hang time & crisp bounce
@@ -29,6 +28,8 @@ const AIR_DRAG = 0.13;
 const BOUNCE_RESTITUTION = 0.77;
 const BOUNCE_FRICTION = 0.86;
 const SWING_BUFFER_SEC = 0.28; // Generous early swing buffer over Wi-Fi
+// At the room's 0.72 playback rate this gives about 320 ms of lead time.
+const SWING_LEAD_SEC = 0.23;
 
 const AI_PROFILES = {
   [CPU_DIFFICULTIES.ROOKIE]: {
@@ -192,6 +193,10 @@ export class TennisEngine {
     const p = this.players[seat];
     const wasLive = this._isLive();
     applySeatPlayer(p, info && typeof info === 'object' ? info : {});
+    if (!p.isHuman) {
+      p.pendingSwing = null;
+      p.pose = { pitch: 0, roll: 0, yaw: 0 };
+    }
     // Automatically switch to doubles if a human takes seat 2 or 3 (never mid-match)
     if (p.isHuman && seat >= 2 && !(wasLive && this.mode === MATCH_MODES.SINGLES)) {
       this.mode = MATCH_MODES.DOUBLES;
@@ -399,6 +404,9 @@ export class TennisEngine {
       return true;
     }
 
+    if (this.phase !== PHASE.RALLY && this.phase !== PHASE.SERVE_TOSS && this.phase !== PHASE.SERVE_READY) return false;
+    if (player.hitCooldown > 0 || player.pendingSwing) return false;
+
     // Trigger immediate visual swing animation
     player.swingDuration = 0.34;
     player.swingTimer = player.swingDuration;
@@ -425,7 +433,7 @@ export class TennisEngine {
     }
 
     // Rally hit check (with short forgiveness buffer if swung slightly early)
-    if (this.phase === PHASE.RALLY) {
+    if (this.phase === PHASE.RALLY && this.lastHitterTeam !== player.team) {
       const swingData = { power, spin, aim, elevation, side, expiresAt: this.clock + SWING_BUFFER_SEC };
       if (!this._tryExecuteRallyHit(player, swingData)) {
         player.pendingSwing = swingData;
@@ -462,8 +470,8 @@ export class TennisEngine {
     const innerX = boxSign * 0.65;
     const outerX = boxSign * (COURT.SINGLES_HALF_WIDTH - 0.55);
     // Aim shifts left/right across the service box
-    const aimFactor = clamp(0.5 + aim * 0.42 * serverSide, 0.08, 0.94);
-    let targetX = innerX + (outerX - innerX) * aimFactor;
+    const aimFactor = clamp(0.5 + aim * 0.42 * serverSide * boxSign, 0.08, 0.94);
+    const targetX = innerX + (outerX - innerX) * aimFactor;
 
     // Depth inside service box (stronger / rocket serves push deeper near the service line)
     let depth = 4.2 + power * 1.55 + sweetSpot * 0.45;
@@ -513,6 +521,28 @@ export class TennisEngine {
     });
   }
 
+  // Give the player time to react before contact. A queued swing still has to
+  // pass the real reach, bounce and team checks; this never awards a hit.
+  _swingCue(player) {
+    if (!player.active || !player.isHuman || player.pendingSwing || player.hitCooldown > 0) return false;
+    if (this.phase === PHASE.SERVE_TOSS) {
+      return player.seat === this.serverSeat && this.ball.vy < 2.9 && this.ball.vy > -3.6;
+    }
+    if (this.phase !== PHASE.RALLY || !this.ball.inPlay || this.lastHitterTeam === player.team) return false;
+    if (this._canStrikeBall(player)) return true;
+    const b = this.ball;
+    const direction = player.team === TEAMS.BLUE ? 1 : -1;
+    if (b.vz * direction <= 0) return false;
+    const time = (player.z - b.z) / b.vz;
+    if (time < 0 || time > SWING_LEAD_SEC) return false;
+    if (this.isServeBall && !b.bounces) {
+      const bounce = this.predictedLanding;
+      if (!bounce || bounce.team !== player.team || Math.abs(bounce.z) > Math.abs(player.z) + 0.4) return false;
+    }
+    const projectedY = b.y + b.vy * time - (GRAVITY + b.spin * 4.4) * time * time / 2;
+    return projectedY <= STRIKE_REACH.height && Math.abs(b.x + b.vx * time - player.x) <= STRIKE_REACH.x;
+  }
+
   // Single source of truth for "can this player return the ball right now?".
   // The swing resolver and the strike-zone cue in the snapshot both use it.
   _canStrikeBall(player) {
@@ -558,7 +588,8 @@ export class TennisEngine {
     // Classify shot type
     let shotType = SHOT_TYPES.DRIVE;
     const isVolley = this.ball.bounces === 0 && Math.abs(player.z) < 7.2;
-    const isOverheadSmash = !isLunge && this.ball.y > 2.05 && (swingData.elevation === 'smash' || swingData.power > 0.78);
+    const isOverheadSmash = !isLunge && this.ball.y > 2.05 && swingData.elevation !== 'lob' &&
+      (swingData.elevation === 'smash' || swingData.power > 0.78);
 
     if (isOverheadSmash) {
       shotType = SHOT_TYPES.SMASH;
@@ -579,8 +610,9 @@ export class TennisEngine {
     // Timing direction: for a right-handed forehand on Blue (+Z), early pulls left (-X), late pushes right (+X).
     // For backhand, reversed! Plus explicit aim/gyro steering blends in smoothly.
     const forehandSign = (player.handedness === 'right' ? 1 : -1) * (isForehand ? 1 : -1) * sideSign;
-    const timingSteer = timing * forehandSign * 0.78;
-    const combinedSteer = clamp(timingSteer + swingData.aim * 0.55 * sideSign, -1.08, 1.08);
+    const timingSteer = timing * forehandSign * (player.isHuman ? 0.26 : 0.78);
+    const aimWeight = player.isHuman ? 0.88 : 0.55;
+    const combinedSteer = clamp(timingSteer + swingData.aim * aimWeight * sideSign, -1.08, 1.08);
 
     let targetX = combinedSteer * (courtHalfW - 0.45);
     // Keep lunges safer toward middle
@@ -647,7 +679,7 @@ export class TennisEngine {
     player.swingTimer = 0.36;
     player.swingPower = swingData.power;
     player.isLunge = isLunge;
-    player.pendingSwing = null;
+    for (const p of this.players) p.pendingSwing = null;
     player.hitCooldown = 0.34;
 
     this.isServeBall = false;
@@ -674,6 +706,8 @@ export class TennisEngine {
       mph,
       sweetSpot: isSweetSpot || shotType === SHOT_TYPES.SMASH,
       isLunge,
+      timing: isSweetSpot ? 'Perfect' : timing < -0.45 ? 'Early' : timing > 0.45 ? 'Late' : 'Good',
+      timingOffset: timing,
       power: swingData.power,
       isServe: false,
       rallyCount: this.rallyCount,
@@ -688,6 +722,7 @@ export class TennisEngine {
   _launchBallToTarget(targetX, targetZ, speed, spin, shotType, minNetClearance) {
     const x0 = this.ball.x;
     const y0 = Math.max(this.ball.y, 0.38);
+    this.ball.y = y0;
     const z0 = this.ball.z;
 
     const dx = targetX - x0;
@@ -722,20 +757,18 @@ export class TennisEngine {
       const reqHeight = netHeightAt(xAtNet) + minNetClearance;
 
       if (yAtNet < reqHeight) {
-        // Increase flight time slightly to raise arc cleanly over the net
-        const neededDeltaY = reqHeight - yAtNet;
-        const extraVy = neededDeltaY / Math.max(tNet, 0.12);
-        // Re-solve T so it still lands near targetZ while clearing net
-        const bumpedT = clamp(T + extraVy * 0.065, T, 2.05);
-        T = bumpedT;
-        launch = computeLaunch(T);
-        // Direct lift guard for high lobs
-        if (shotType === SHOT_TYPES.LOB) {
-          const yCheck = y0 + launch.vy * tNet + 0.5 * effAY * tNet * tNet;
-          if (yCheck < reqHeight) {
-            launch.vy += (reqHeight - yCheck) / Math.max(tNet, 0.15);
-          }
+        // Solve the arc at the actual net crossing instead of adding velocity
+        // to low returns (which either hit the tape or sail past the baseline).
+        let low = T;
+        let high = 2.05;
+        for (let i = 0; i < 8; i++) {
+          const mid = (low + high) / 2;
+          const crossing = -Math.log(1 - zFrac * (1 - Math.exp(-AIR_DRAG * mid))) / AIR_DRAG;
+          const height = y0 + computeLaunch(mid).vy * crossing + 0.5 * effAY * crossing * crossing;
+          if (height < reqHeight) low = mid;
+          else high = mid;
         }
+        launch = computeLaunch(high);
       }
     }
 
@@ -764,9 +797,13 @@ export class TennisEngine {
 
     for (const p of this.players) {
       if (p.swingTimer > 0) p.swingTimer = Math.max(0, p.swingTimer - clampedDt);
+      if (!p.swingTimer) p.isLunge = false;
       if (p.hitCooldown > 0) p.hitCooldown = Math.max(0, p.hitCooldown - clampedDt);
       if (p.pendingSwing && this.clock > p.pendingSwing.expiresAt) {
         p.pendingSwing = null;
+        if (this.phase === PHASE.RALLY && this.lastHitterTeam !== p.team) {
+          this._emit('swing_miss', { seat: p.seat, early: (this.ball.z - p.z) * this.ball.vz < 0 });
+        }
       }
     }
 
@@ -1162,6 +1199,10 @@ export class TennisEngine {
 
       // 1. Human buffered early swing
       if (p.isHuman && p.pendingSwing) {
+        // Let a prepared swing meet the ball in front of the racket rather
+        // than lunging at the very first edge of the strike envelope.
+        const timeToPlayer = (p.z - this.ball.z) / this.ball.vz;
+        if (timeToPlayer > 0.035 && timeToPlayer < p.pendingSwing.expiresAt - this.clock) continue;
         this._tryExecuteRallyHit(p, p.pendingSwing);
         continue;
       }
@@ -1182,8 +1223,11 @@ export class TennisEngine {
 
         if (inStrikeDepth && inReach) {
           const prof = AI_PROFILES[this.difficulty];
-          // Occasional realistic rookie miss on fast wide shots
-          if (this.lastShotMph > 98 && dist > 1.55 && Math.random() < prof.errorChance) {
+          // More pressure on wide, fast shots and in extended rallies. Resolve
+          // once per approach, including ordinary returns, not only 98+ mph.
+          const pressure = (dist > 1.55 ? 0.55 : 0) + (this.lastShotMph > 88 ? 0.45 : 0);
+          const fatigue = clamp((this.rallyCount - 3) * 0.065, 0, 0.75);
+          if (Math.random() < prof.errorChance * (0.7 + pressure) + fatigue) {
             p.hitCooldown = 0.45;
             continue;
           }
@@ -1385,8 +1429,11 @@ export class TennisEngine {
         swingDuration: p.swingDuration,
         swingSide: p.swingSide,
         swingPower: Number(p.swingPower.toFixed(2)),
+        madeContact: p.seat === this.lastHitterSeat && p.hitCooldown > 0,
         isLunge: p.isLunge,
         inStrikeZone: this._isPlayerInStrikeZone(p),
+        swingCue: this._swingCue(p),
+        prepared: Boolean(p.pendingSwing),
         pose: p.pose
       }))
     };

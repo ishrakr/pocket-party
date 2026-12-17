@@ -38,6 +38,7 @@ const castBtnLabel = $('cast-btn-label');
 const sensorBanner = $('sensor-banner');
 const sensorBannerText = $('sensor-banner-text');
 const btnEnableSensors = $('btn-enable-sensors');
+const btnMotion = $('btn-motion');
 const sensorModeLabel = $('sensor-mode-label');
 
 // Views
@@ -165,6 +166,8 @@ let padRendererGameId = '';
 let currentView = 'lobby';
 let joined = false;
 let lastTurnKey = '';
+let lastInputAt = -Infinity;
+let lastAimAt = -Infinity;
 let feedbackTimer = null;
 let toastTimer = null;
 let enterTimer = null;
@@ -390,6 +393,8 @@ const VIEWS = { lobby: ctrlLobbyView, play: ctrlPlayView, over: ctrlOverView, er
 
 function setView(name) {
   if (name === currentView) return;
+  clearSwipeVisual();
+  lastInputAt = -Infinity;
   currentView = name;
   for (const [key, el] of Object.entries(VIEWS)) {
     if (key !== name) {
@@ -404,6 +409,7 @@ function setView(name) {
   enterTimer = setTimeout(() => el.classList.remove('is-entering'), 1200);
   document.body.dataset.view = name;
   if (name === 'lobby') lastTurnKey = '';
+  if (name === 'play' && castBridge.activeMethod === 'airplay') airplayPip.classList.add('hidden');
   if (name === 'error') {
     closeSheet(castModal);
     closeSheet(settingsModal);
@@ -463,30 +469,58 @@ document.addEventListener('visibilitychange', syncPadRenderer);
 // --- Motion controller ---
 const motion = new PhoneMotionController({
   handedness: myHand,
+  inputMode: () => {
+    if (!canAct() || swipeStart || ctrlPlayView.querySelector('button:active, input:active') || performance.now() - lastInputAt < 200) return null;
+    if (activeGameId === GAMES.BOWLING.id) return isMyBowlingTurn() ? 'bowl' : null;
+    if (currentState.phase === PHASE.RALLY) {
+      const player = currentState.players[mySeat];
+      const incoming = currentState.ball.vz * (player.team === TEAMS.BLUE ? 1 : -1) > 0;
+      return incoming ? 'return' : null;
+    }
+    return currentState.serverSeat === mySeat ? currentState.phase : null;
+  },
   isServeReadyFn: () => activeGameId === GAMES.TENNIS.id && currentState?.phase === PHASE.SERVE_READY && currentState?.serverSeat === mySeat,
   onToss: () => triggerToss(),
   onSwing: (swing) => triggerSwing(swing),
   onPose: (pose) => {
-    if (currentState?.countdown) return;
+    if (currentView !== 'play' || currentState?.countdown || swipeStart || settingsModal.open || castModal.open) return;
+    // Keep the last steady lane angle through a bowling follow-through.
+    if (activeGameId === GAMES.BOWLING.id && (motion.lastEnergy > 0.2 || !isMyBowlingTurn() || inputBowlPos.matches(':active'))) return;
     if (joined) socket.send({ type: MSG.POSE, pose });
-    if (swipeStart) return;
     const deg = clamp(pose.roll * 45, -45, 45);
     const tilt = clamp(pose.pitch * 18, -22, 22);
     setPose(`translate3d(0, ${tilt.toFixed(1)}px, 0) rotate(${deg.toFixed(1)}deg)`);
   },
   onSensorState: (st) => {
+    const checking = st.permission === 'checking';
+    btnEnableSensors.disabled = btnMotion.disabled = checking;
+    btnCalibrate.disabled = !st.active;
+    btnMotion.setAttribute('aria-pressed', String(st.active));
+    btnMotion.title = st.active ? 'Turn off motion' : 'Turn on motion';
+    btnMotion.setAttribute('aria-label', btnMotion.title);
+    sensorBanner.classList.toggle('hidden', st.active);
+    sensorBanner.classList.toggle('warn', st.permission === 'denied' || st.permission === 'unavailable');
     if (st.active) {
-      sensorBanner.classList.add('hidden');
       setText(sensorModeLabel, 'Motion on');
+      toast('Motion on · Use the target to recenter');
       startMeterLoop();
+    } else if (checking) {
+      setText(sensorModeLabel, 'Hold still…');
+      setText(btnEnableSensors, 'Checking…');
+    } else if (st.permission === 'off') {
+      setText(sensorModeLabel, 'Touch');
+      setText(btnEnableSensors, 'Turn on motion');
+      setText(sensorBannerText, 'Hold still in your playing position, then turn on motion.');
+      setMeter(0);
+      setPose('');
     } else if (st.permission === 'denied' || st.permission === 'unavailable') {
-      sensorBanner.classList.add('warn');
       const needsHttps = window.location.protocol !== 'https:' && window.location.hostname !== 'localhost';
       sensorBannerText.textContent = needsHttps
         ? 'Motion needs a secure (https) link. Swipe on the court to play for now.'
         : `Motion is off (${(st.reason || 'no sensor access').toLowerCase()}). Swipe on the court to play.`;
       btnEnableSensors.textContent = 'Try again';
       setText(sensorModeLabel, 'Touch');
+      if (currentView === 'play') toast(sensorBannerText.textContent, 'error');
     }
   }
 });
@@ -520,25 +554,33 @@ function startMeterLoop() {
   if (meterRaf) return;
   const loop = () => {
     if (!motion.sensorActive) { meterRaf = 0; return; }
-    if (!document.hidden && currentView === 'play') setMeter(motion.lastEnergy);
+    if (!document.hidden && currentView === 'play' && !swipeStart && performance.now() - lastInputAt > 300) setMeter(motion.lastEnergy);
     meterRaf = requestAnimationFrame(loop);
   };
   meterRaf = requestAnimationFrame(loop);
 }
 
+let meterTimeout;
 function pulseMeter(power) {
+  clearTimeout(meterTimeout);
   setMeter(power);
-  setTimeout(() => { if (!motion.sensorActive) setMeter(0); }, 260);
+  meterTimeout = setTimeout(() => { if (!motion.sensorActive && !swipeStart) setMeter(0); }, 300);
 }
 
 // --- Swing / toss dispatch ---
+function canAct() {
+  return joined && currentView === 'play' && currentState && !currentState.countdown &&
+    !btnTapAction.disabled && !castModal.open && !settingsModal.open && !document.hidden;
+}
+
 function triggerToss() {
-  if (!joined || currentState?.countdown || currentState?.phase !== PHASE.SERVE_READY) return;
+  if (!canAct() || currentState.phase !== PHASE.SERVE_READY || currentState.serverSeat !== mySeat) return;
+  if (performance.now() - lastInputAt < 200) return;
+  lastInputAt = performance.now();
   audio.unlock();
   if (phoneSoundEnabled) audio.playToss();
-  motion.vibrate('toss');
   flashPad();
-  restart(racketSvg, 'is-toss');
+  animateRacket('is-toss');
   socket.send({ type: MSG.TOSS });
 }
 
@@ -549,14 +591,13 @@ function isMyBowlingTurn() {
 }
 
 function triggerSwing(raw = {}) {
-  if (!joined || currentView !== 'play' || currentState?.countdown || btnTapAction.disabled) return;
+  if (!canAct() || performance.now() - lastInputAt < 180) return;
   audio.unlock();
   if (activeGameId === GAMES.BOWLING.id) {
     if (!isMyBowlingTurn()) return;
-    const spin = clamp(bowlHook !== 0 ? bowlHook : (raw.spin ?? 0), -1, 1);
+    lastInputAt = performance.now();
     const power = clamp(raw.power ?? 0.82, 0.35, 1.0);
-    const aimOffset = clamp(raw.aim ?? 0, -1, 1);
-    socket.send({ type: MSG.BOWL_THROW, power, spin, aimOffset });
+    socket.send({ type: MSG.BOWL_THROW, power, spin: bowlHook });
     if (phoneSoundEnabled) audio.playWhoosh(power);
     flashPad();
     pulseMeter(power);
@@ -570,11 +611,13 @@ function triggerSwing(raw = {}) {
     return;
   }
 
+  lastInputAt = performance.now();
   let spin = raw.spin ?? 0;
   let elevation = raw.elevation || 'flat';
-  if (shotMod === 'topspin') spin = Math.max(spin, 0.78);
-  else if (shotMod === 'slice') spin = Math.min(spin, -0.78);
-  else if (shotMod === 'lob') elevation = 'lob';
+  if (shotMod === 'topspin' || shotMod === 'slice') {
+    elevation = 'flat';
+    spin = shotMod === 'topspin' ? 0.82 : -0.78;
+  } else if (shotMod === 'lob') elevation = 'lob';
 
   const payload = {
     type: MSG.SWING,
@@ -589,13 +632,25 @@ function triggerSwing(raw = {}) {
   if (phoneSoundEnabled) audio.playWhoosh(payload.power);
   flashPad();
   pulseMeter(payload.power);
-  restart(racketSvg, payload.side === 'backhand' ? 'is-swing-back' : 'is-swing');
+  animateRacket(payload.side === 'backhand' ? 'is-swing-back' : 'is-swing');
+}
+
+function animateRacket(animation) {
+  racketSvg.classList.remove('is-swing', 'is-swing-back', 'is-toss');
+  restart(racketSvg, animation);
+}
+
+function aimBowlingLane(x, center = false) {
+  if (!isMyBowlingTurn()) return;
+  bowlLaneX = clamp(x, -0.42, 0.42);
+  lastAimAt = performance.now();
+  inputBowlPos.value = String(bowlLaneX);
+  setAim(bowlLaneX);
+  socket.send({ type: MSG.BOWL_AIM, laneX: bowlLaneX, aimAngle: center ? 0 : undefined, spin: bowlHook });
 }
 
 function nudgeBowlingLane(delta) {
-  if (!isMyBowlingTurn()) return;
-  bowlLaneX = clamp(bowlLaneX + delta, -0.42, 0.42);
-  socket.send({ type: MSG.BOWL_AIM, laneX: bowlLaneX, spin: bowlHook });
+  aimBowlingLane(bowlLaneX + delta);
 }
 
 function flashPad() {
@@ -630,7 +685,7 @@ function showShotFeedback(text, tag = '', { sparkle = false, big = false } = {})
   restart(shotFeedback, 'is-pop');
   if (sparkle) popPad({ big });
   clearTimeout(feedbackTimer);
-  feedbackTimer = setTimeout(() => shotFeedback.classList.add('hidden'), 1900);
+  feedbackTimer = setTimeout(() => shotFeedback.classList.add('hidden'), 950);
 }
 
 // --- AirPlay offscreen renderer -> live video stream ---
@@ -728,6 +783,7 @@ socket.on('open', () => {
 });
 
 socket.on('close', () => {
+  clearSwipeVisual();
   connMeta.dataset.conn = 'off';
   document.body.dataset.conn = 'off';
   document.body.dataset.joined = 'false';
@@ -737,7 +793,7 @@ socket.on('close', () => {
 });
 
 socket.on('rtt', (ms) => {
-  setText(ctrlRtt, `${socket.mode === 'rtc' ? 'WebRTC' : 'WS'} · ${ms} ms`);
+  setText(ctrlRtt, `${socket.mode === 'rtc' ? 'RTC' : 'WS'} · ${ms} ms`);
 });
 
 socket.on(MSG.WELCOME, (msg) => {
@@ -861,10 +917,10 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
 
   setText(startLabel, isBowling ? 'Start bowling' : 'Start tennis');
   if (isBowling) {
-    setText(ctrlLobbyTip, 'Line up with the arrows, then swing forward or swipe up to roll.');
+    setText(ctrlLobbyTip, 'Drag sideways to aim. Swipe up or swing forward to roll.');
     setText(padHint, 'Swing forward, or swipe up on the lane.');
   } else {
-    setText(ctrlLobbyTip, 'Hold the phone like a racket handle. Flick up to serve, swing to hit.');
+    setText(ctrlLobbyTip, 'Tap or flick up to toss. Tap or swing when the ring turns gold.');
     setText(padHint, 'Swing your phone, or swipe across the court.');
   }
 
@@ -928,6 +984,10 @@ function setAction(label, enabled = true) {
 }
 
 function setReady(on, cue = 'Swing now!') {
+  if (on && !racketPad.classList.contains('is-ready')) {
+    shotFeedback.classList.add('hidden');
+    if (cue === 'Swing now!' && !document.hidden) motion.vibrate('ready');
+  }
   if (racketPad.classList.contains('is-ready') !== on) racketPad.classList.toggle('is-ready', on);
   if (on) setText(padCue, cue);
 }
@@ -1003,21 +1063,22 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
     const showingResult = state.countdown?.remaining > state.countdown?.duration;
     setText(ctrlBowlTurn, showingResult ? 'Roll complete' : isMyTurn ? 'Your turn' : `${bowlerName}’s turn`);
     setData(ctrlBowlTurn, 'mine', String(isMyTurn));
-    bowlLaneX = state.aimX ?? bowlLaneX;
+    if (performance.now() - lastAimAt > 180) bowlLaneX = state.aimX ?? bowlLaneX;
     setAim(bowlLaneX);
     const canAim = isMyBowlingTurn();
     if (bowlingControlsGroup.inert !== !canAim) bowlingControlsGroup.inert = !canAim;
     if (state.countdown) return;
-    if (inputBowlPos && document.activeElement !== inputBowlPos) {
+    if (!inputBowlPos.matches(':active')) {
       const v = String(bowlLaneX);
       if (inputBowlPos.value !== v) inputBowlPos.value = v;
       inputBowlPos.disabled = !isMyTurn || state.phase !== BOWLING_PHASE.AIMING;
     }
-    setReady(isMyTurn && state.phase === BOWLING_PHASE.AIMING, 'Your turn!');
+    setReady(isMyTurn && state.phase === BOWLING_PHASE.AIMING, motion.sensorActive ? 'Swing forward' : 'Swipe up to roll');
 
     if (state.phase === BOWLING_PHASE.AIMING) {
       if (isMyTurn) {
-        setPrompt('Aim, then swing forward to bowl', 'go');
+        const tilt = motion.sensorActive && motion.lastRawOrientation;
+        setPrompt(tilt ? 'Tilt to aim · Swing forward to roll' : 'Slide to aim · Swipe up to roll', 'go');
         setAction('Bowl');
       } else {
         setPrompt(`${bowlerName} is bowling`, 'wait');
@@ -1047,14 +1108,14 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
 
   const isMyServe = state.serverSeat === mySeat;
   const myPlayer = state.players?.[mySeat];
-  const readyToStrike = Boolean(myPlayer?.inStrikeZone);
+  const readyToStrike = Boolean(myPlayer?.swingCue);
   const servingPartner = !isMyServe && state.players[state.serverSeat]?.team === myPlayer?.team;
-  const serveCue = isMyServe && (state.phase === PHASE.SERVE_READY || (state.phase === PHASE.SERVE_TOSS && state.ball.sweetSpotWindow > 0.65));
-  setReady(serveCue || readyToStrike, state.phase === PHASE.SERVE_READY ? 'Flick to toss!' : 'Swing now!');
+  const serveReady = isMyServe && state.phase === PHASE.SERVE_READY;
+  setReady(serveReady || readyToStrike, serveReady ? 'Toss' : 'Swing now!');
 
   if (state.phase === PHASE.SERVE_READY) {
     if (isMyServe) {
-      setPrompt('Tap or flick up to toss', 'go');
+      setPrompt(motion.sensorActive ? 'Flick up to toss' : 'Tap to toss, then tap again to serve', 'go');
       setAction('Toss');
     } else {
       setPrompt(servingPartner ? 'Your partner is serving' : 'Get ready to return', 'wait');
@@ -1062,18 +1123,22 @@ socket.on(MSG.GAME_STATE, ({ state }) => {
     }
   } else if (state.phase === PHASE.SERVE_TOSS) {
     if (isMyServe) {
-      setPrompt(state.ball.sweetSpotWindow > 0.65 ? 'Swing now!' : 'Watch the toss…', 'go');
+      setPrompt(readyToStrike ? 'Swing now!' : 'Watch the toss…', 'go');
       setAction('Serve');
     } else {
-      setPrompt(servingPartner ? 'Your partner is serving' : 'Let it bounce, then swing', '');
+      setPrompt(servingPartner ? 'Your partner is serving' : 'Watch for the gold ring', '');
       setAction('Swing');
     }
   } else if (state.phase === PHASE.RALLY) {
-    if (readyToStrike) {
+    if (myPlayer?.prepared) {
+      setPrompt('Swing lined up', 'wait');
+      setAction('Ready', false);
+    } else if (readyToStrike) {
       setPrompt('Swing now!', 'go');
       setAction('Swing!');
     } else {
-      setPrompt(state.rallyCount > 1 ? `Rally: ${state.rallyCount} shots` : 'Ball in play', '');
+      const incoming = state.ball.vz * (myPlayer.team === TEAMS.BLUE ? 1 : -1) > 0;
+      setPrompt(incoming ? 'Get ready…' : state.rallyCount > 1 ? `Rally: ${state.rallyCount} shots` : 'Ball in play', '');
       setAction('Swing');
     }
   } else if (state.phase === PHASE.POINT_OVER || state.phase === PHASE.GAME_OVER) {
@@ -1108,7 +1173,9 @@ socket.on(MSG.GAME_EVENT, ({ event }) => {
     if (phoneSoundEnabled) audio.playHit({ power: event.power, shotType: event.shotType, sweetSpot: event.sweetSpot });
     const name = SHOT_NAMES[event.shotType] || 'Hit';
     const big = event.shotType === 'smash' || event.shotType === 'rocket_serve';
-    showShotFeedback(`${name} · ${event.mph} mph`, event.sweetSpot ? 'Sweet spot!' : '', { sparkle: true, big: big || Boolean(event.sweetSpot) });
+    showShotFeedback(`${name} · ${event.mph} mph`, event.timing || (event.sweetSpot ? 'Sweet spot!' : ''), { sparkle: true, big: big || Boolean(event.sweetSpot) });
+  } else if (event.type === 'swing_miss' && event.seat === mySeat) {
+    showShotFeedback(event.early ? 'Too early' : 'Too late');
   } else if (event.type === 'bowl_throw' && event.seat === mySeat) {
     if (phoneSoundEnabled) audio.playBowlRoll();
     showShotFeedback(`${event.mph} mph`);
@@ -1162,54 +1229,84 @@ function renderSeatPicker(room) {
 // --- Touch swipe pad: the racket or ball follows the finger and springs back on release ---
 let swipeStart = null;
 racketPad.addEventListener('pointerdown', (e) => {
-  if (currentState?.countdown || btnTapAction.disabled) return;
+  if (!canAct() || swipeStart || !e.isPrimary || e.button !== 0) return;
   audio.unlock();
   racketPad.setPointerCapture(e.pointerId);
-  swipeStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+  swipeStart = {
+    id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(),
+    lane: bowlLaneX, phase: currentState.phase, gesture: null
+  };
   racketPad.classList.add('is-dragging');
 });
 
 let swipeRaf = 0;
 let swipePos = null;
+
+// Lock the gesture on the first deliberate movement. Dragging back to the
+// starting lane or lifting a finger diagonally must not release the ball.
+function lockBowlingGesture(dx, dy) {
+  if (!swipeStart.gesture && Math.hypot(dx, dy) >= 14) {
+    swipeStart.gesture = Math.abs(dx) > Math.abs(dy) ? 'aim' : 'roll';
+  }
+}
+
 racketPad.addEventListener('pointermove', (e) => {
-  if (!swipeStart) return;
+  if (swipeStart?.id !== e.pointerId) return;
   swipePos = { dx: e.clientX - swipeStart.x, dy: e.clientY - swipeStart.y };
+  if (activeGameId === GAMES.BOWLING.id) lockBowlingGesture(swipePos.dx, swipePos.dy);
   if (swipeRaf) return;
   swipeRaf = requestAnimationFrame(() => {
     swipeRaf = 0;
     if (!swipeStart || !swipePos) return;
     const { dx, dy } = swipePos;
+    if (swipeStart.gesture === 'aim') {
+      aimBowlingLane(swipeStart.lane + dx / racketPad.clientWidth);
+      return;
+    }
+    setMeter(swipePower(dx, dy));
     setPose(`translate3d(${clamp(dx * 0.3, -60, 60).toFixed(1)}px, ${clamp(dy * 0.3, -60, 60).toFixed(1)}px, 0) rotate(${clamp(dx * 0.25, -35, 35).toFixed(1)}deg)`);
   });
 }, { passive: true });
 
+function swipePower(dx, dy) {
+  const distance = activeGameId === GAMES.BOWLING.id ? Math.max(0, -dy) : Math.hypot(dx, dy);
+  if (distance < 14) return 0;
+  const speed = distance / Math.max(45, performance.now() - swipeStart.t);
+  return clamp(0.38 + distance / 390 + speed * 0.22, 0.38, 1);
+}
+
 function clearSwipeVisual() {
+  if (!swipeStart) return;
   swipeStart = null;
   swipePos = null;
+  setMeter(0);
   racketPad.classList.remove('is-dragging');
   setPose('');
 }
 
-racketPad.addEventListener('pointercancel', clearSwipeVisual);
+for (const type of ['pointercancel', 'lostpointercapture']) {
+  racketPad.addEventListener(type, (e) => {
+    if (swipeStart?.id === e.pointerId) clearSwipeVisual();
+  });
+}
 
 racketPad.addEventListener('pointerup', (e) => {
-  if (!swipeStart) return;
+  if (swipeStart?.id !== e.pointerId) return;
+  const start = swipeStart;
   const dx = e.clientX - swipeStart.x;
   const dy = e.clientY - swipeStart.y;
   const dt = Math.max(20, performance.now() - swipeStart.t);
   const dist = Math.hypot(dx, dy);
+  const bowling = activeGameId === GAMES.BOWLING.id;
+  if (bowling) lockBowlingGesture(dx, dy);
+  const power = swipePower(dx, dy);
   clearSwipeVisual();
+  if (start.phase !== currentState.phase || !canAct()) return;
 
-  if (activeGameId === GAMES.BOWLING.id) {
-    if (dist < 18) {
-      triggerSwing({ power: 0.78, aim: 0, spin: bowlHook });
-      return;
-    }
-    const velocity = dist / dt;
-    const power = clamp(0.42 + velocity * 0.44, 0.4, 1.0);
-    const aim = clamp(dx / 180, -0.85, 0.85);
-    const spin = bowlHook !== 0 ? bowlHook : clamp(dx / 220, -1, 1);
-    triggerSwing({ power, aim, spin });
+  if (bowling) {
+    if (start.gesture === 'aim') aimBowlingLane(start.lane + dx / racketPad.clientWidth);
+    else if (start.gesture === 'roll' && dy < -32 && -dy >= Math.abs(dx)) triggerSwing({ power });
+    else if (!start.gesture && dt < 400) triggerSwing({ power: 0.78 });
     return;
   }
 
@@ -1225,13 +1322,12 @@ racketPad.addEventListener('pointerup', (e) => {
   }
 
   const velocity = dist / dt;
-  const power = clamp(0.35 + velocity * 0.42, 0.35, 1.0);
-  const aim = clamp(dx / 150, -0.95, 0.95);
-  const side = dx >= 0 ? 'forehand' : 'backhand';
+  const aim = clamp(dx / Math.min(170, racketPad.clientWidth * 0.42), -0.95, 0.95);
+  const side = (dx < 0) === (myHand === 'right') ? 'forehand' : 'backhand';
 
   let elevation = 'flat';
   let spin = 0.2;
-  if (dy < -95 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+  if (dy < -95 && velocity < 0.72 && Math.abs(dy) > Math.abs(dx) * 1.35) {
     elevation = 'lob';
   } else if (dy > 95 && velocity > 0.85) {
     elevation = 'smash';
@@ -1247,12 +1343,21 @@ racketPad.addEventListener('pointerup', (e) => {
 
 // --- Keyboard ---
 const keysHeld = new Set();
-window.addEventListener('blur', () => keysHeld.clear());
+window.addEventListener('blur', () => {
+  keysHeld.clear();
+  clearSwipeVisual();
+});
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-  if (currentState?.countdown || (e.repeat && (e.code === 'Space' || e.code === 'Enter'))) return;
+  if (e.target.matches?.('input:not([type=range]), select, textarea, [contenteditable=true]')) return;
+  if (e.target === inputBowlPos && e.code.startsWith('Arrow')) return;
+  if (castModal.open || settingsModal.open || currentView !== 'play') return;
+  if (e.code === 'Space' || e.code === 'Enter') {
+    if (e.target !== btnTapAction && e.target.matches?.('button:focus-visible, a')) return;
+    e.preventDefault();
+    if (e.repeat) return;
+  }
   keysHeld.add(e.code);
-  if (castModal.open || settingsModal.open) return;
+  if (currentState?.countdown) return;
 
   if (activeGameId === GAMES.BOWLING.id) {
     if (isMyBowlingTurn()) {
@@ -1269,7 +1374,7 @@ window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
         const power = keysHeld.has('ShiftLeft') || keysHeld.has('ShiftRight') ? 0.96 : 0.84;
-        triggerSwing({ power, aim: 0, spin: bowlHook });
+        triggerSwing({ power });
       }
     }
     return;
@@ -1301,10 +1406,13 @@ for (const type of ['keydown', 'keyup']) {
 }
 
 // --- UI listeners ---
-btnEnableSensors.addEventListener('click', async () => {
+async function toggleMotion() {
   audio.unlock();
+  if (motion.sensorActive) return motion.disableSensors();
   await motion.enableSensors();
-});
+}
+btnEnableSensors.addEventListener('click', toggleMotion);
+btnMotion.addEventListener('click', toggleMotion);
 
 btnTapAction.addEventListener('click', () => {
   triggerSwing({ power: 0.82, aim: 0, spin: 0.25 });
@@ -1328,15 +1436,11 @@ document.querySelectorAll('#shot-mod-group .seg-btn').forEach((btn) => {
 
 btnBowlLeft?.addEventListener('click', () => nudgeBowlingLane(-0.09));
 inputBowlPos?.addEventListener('input', () => {
-  if (!isMyBowlingTurn()) return;
-  bowlLaneX = clamp(Number(inputBowlPos.value) || 0, -0.42, 0.42);
-  socket.send({ type: MSG.BOWL_AIM, laneX: bowlLaneX, spin: bowlHook });
+  aimBowlingLane(Number(inputBowlPos.value));
 });
 btnBowlCenter?.addEventListener('click', () => {
-  if (!isMyBowlingTurn()) return;
-  bowlLaneX = 0;
-  if (inputBowlPos) inputBowlPos.value = '0';
-  socket.send({ type: MSG.BOWL_AIM, laneX: 0, aimAngle: 0, spin: bowlHook });
+  if (motion.sensorActive) motion.calibrate();
+  aimBowlingLane(0, true);
 });
 btnBowlRight?.addEventListener('click', () => nudgeBowlingLane(0.09));
 
