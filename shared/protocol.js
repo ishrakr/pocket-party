@@ -241,6 +241,11 @@ export const PHASE = {
 };
 
 export const MSG = {
+  RTC_REQUEST: 'rtc_request',
+  RTC_OFFER: 'rtc_offer',
+  RTC_ANSWER: 'rtc_answer',
+  RTC_FALLBACK: 'rtc_fallback',
+  QUICK_PLAY: 'quick_play',
   // Client -> Server
   CREATE_ROOM: 'create_room',
   JOIN_ROOM: 'join_room',

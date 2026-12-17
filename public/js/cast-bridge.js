@@ -32,6 +32,7 @@ export class CastBridge {
   }
 
   setRoomCode(code) {
+    if (this.roomCode === code) return;
     this.roomCode = code;
     if (this.castSession) {
       this._sendGoogleCastJoin();
@@ -43,6 +44,8 @@ export class CastBridge {
 
   setCastAppId(appId) {
     this.castAppId = (appId || '').trim();
+    this.capabilities.googleCast = false;
+    this.initializingId = null;
     if (this.castAppId) {
       localStorage.setItem('pocketparty_app_id', this.castAppId);
       this.initGoogleCast();
@@ -63,8 +66,10 @@ export class CastBridge {
   // --- 1. Google Cast Web Sender SDK ---
   initGoogleCast() {
     if (!this.castAppId) return Promise.resolve(false);
+    if (this.initializingId === this.castAppId) return this.initializing;
+    this.initializingId = this.castAppId;
 
-    return new Promise((resolve) => {
+    this.initializing = new Promise((resolve) => {
       const configure = () => {
         if (!window.cast?.framework || !window.chrome?.cast) {
           resolve(false);
@@ -76,12 +81,12 @@ export class CastBridge {
             receiverApplicationId: this.castAppId,
             autoJoinPolicy: window.chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED
           });
-          ctx.addEventListener(
-            window.cast.framework.CastContextEventType.SESSION_STATE_CHANGED,
-            (evt) => this._onGoogleCastSessionState(evt)
-          );
+          if (!this.sessionListener) {
+            this.sessionListener = (evt) => this._onGoogleCastSessionState(evt);
+            ctx.addEventListener(window.cast.framework.CastContextEventType.SESSION_STATE_CHANGED, this.sessionListener);
+          }
+          if (ctx.getCurrentSession()) this._onGoogleCastSessionState({ sessionState: window.cast.framework.SessionState.SESSION_RESUMED });
           this.capabilities.googleCast = true;
-          this._emitStatus();
           resolve(true);
         } catch {
           resolve(false);
@@ -110,21 +115,33 @@ export class CastBridge {
       // Timeout gracefully if offline or blocked
       setTimeout(() => resolve(this.capabilities.googleCast), 3500);
     });
+    return this.initializing;
   }
 
   _onGoogleCastSessionState(evt) {
     const fw = window.cast?.framework;
     if (!fw) return;
     if (evt.sessionState === fw.SessionState.SESSION_STARTED || evt.sessionState === fw.SessionState.SESSION_RESUMED) {
-      this.castSession = fw.CastContext.getInstance().getCurrentSession();
-      this.activeMethod = 'google_cast';
-      this.deviceName = this.castSession?.getCastDevice()?.friendlyName || 'Chromecast';
-      this._sendGoogleCastJoin();
-      this.castSession?.addMessageListener(CAST_NAMESPACE, (_ns, raw) => {
-        try { this.onMessage(JSON.parse(raw)); } catch { /* ignore */ }
+      const session = fw.CastContext.getInstance().getCurrentSession();
+      if (!session || session === this.castSession) return;
+      this.castSession = session;
+      session.addMessageListener(CAST_NAMESPACE, (_ns, raw) => {
+        if (this.castSession !== session) return;
+        let msg = raw;
+        if (typeof raw === 'string') {
+          try { msg = JSON.parse(raw); } catch { return; }
+        }
+        if (msg?.type === 'ROOM_JOINED' && msg.roomCode === this.roomCode) {
+          clearTimeout(this.castRetry);
+          this.activeMethod = 'google_cast';
+          this.deviceName = session.getCastDevice()?.friendlyName || 'Chromecast';
+          this._emitStatus();
+        }
+        this.onMessage(msg);
       });
-      this._emitStatus();
+      this._sendGoogleCastJoin();
     } else if (evt.sessionState === fw.SessionState.SESSION_ENDED) {
+      clearTimeout(this.castRetry);
       this.castSession = null;
       if (this.activeMethod === 'google_cast') {
         this.activeMethod = null;
@@ -134,13 +151,19 @@ export class CastBridge {
     }
   }
 
-  _sendGoogleCastJoin() {
+  _sendGoogleCastJoin(attempt = 0) {
+    clearTimeout(this.castRetry);
     if (!this.castSession || !this.roomCode) return;
+    if (attempt === 6) {
+      this.onMessage({ type: 'CAST_TIMEOUT' });
+      return;
+    }
     const payload = {
       type: 'JOIN_ROOM',
       roomCode: this.roomCode,
       serverOrigin: window.location.origin
     };
+    this.castRetry = setTimeout(() => this._sendGoogleCastJoin(attempt + 1), 1800);
     this.castSession.sendMessage(CAST_NAMESPACE, payload).catch(() => {});
   }
 
@@ -179,37 +202,35 @@ export class CastBridge {
     const request = new PresentationRequest([tvUrl]);
     const connection = await request.start();
     this.presentationConnection = connection;
-    this.activeMethod = 'presentation';
-    this.deviceName = 'Cast / Secondary Display';
-
-    connection.addEventListener('connect', () => {
+    const connected = () => {
+      if (connection !== this.presentationConnection) return;
+      this.activeMethod = 'presentation';
+      this.deviceName = 'Cast / Secondary Display';
       connection.send(JSON.stringify({ type: 'JOIN_ROOM', roomCode: this.roomCode }));
       this._emitStatus();
-    });
+    };
+    connection.addEventListener('connect', connected);
     connection.addEventListener('message', (evt) => {
       try { this.onMessage(JSON.parse(evt.data)); } catch { /* ignore */ }
     });
-    connection.addEventListener('close', () => {
+    const disconnected = () => {
+      if (connection !== this.presentationConnection) return;
+      this.presentationConnection = null;
       if (this.activeMethod === 'presentation') {
         this.activeMethod = null;
         this.deviceName = null;
         this._emitStatus();
       }
-    });
-    connection.addEventListener('terminate', () => {
-      if (this.activeMethod === 'presentation') {
-        this.activeMethod = null;
-        this.deviceName = null;
-        this._emitStatus();
-      }
-    });
-
-    this._emitStatus();
+    };
+    connection.addEventListener('close', disconnected);
+    connection.addEventListener('terminate', disconnected);
+    if (connection.state === 'connected') connected();
     return { method: 'presentation', deviceName: this.deviceName };
   }
 
   // --- 3. Apple AirPlay & W3C Remote Playback (Live 3D Court Canvas -> Video Stream) ---
   attachAirPlayStream(videoEl, sourceCanvas, audioTrack = null) {
+    if (!sourceCanvas.captureStream) throw new Error('Use Screen Mirroring for this device.');
     this.airplayVideo = videoEl;
     this.airplayCanvas = sourceCanvas;
 
@@ -218,19 +239,18 @@ export class CastBridge {
     videoEl.playsInline = true;
     videoEl.muted = true; // Required for autoplay prior to wireless handoff; audio routes when unmuted
 
-    if (typeof sourceCanvas.captureStream === 'function') {
-      const stream = sourceCanvas.captureStream(30);
-      if (audioTrack) {
-        try { stream.addTrack(audioTrack); } catch { /* ignore */ }
-      }
-      this.airplayStream = stream;
-      videoEl.srcObject = stream;
-      videoEl.play().catch(() => {});
-    }
+    const stream = sourceCanvas.captureStream(30);
+    if (audioTrack) stream.addTrack(audioTrack);
+    this.airplayStream = stream;
+    videoEl.srcObject = stream;
+    videoEl.play().catch(() => {});
+    this.airplayListeners = new AbortController();
+    const options = { signal: this.airplayListeners.signal };
 
     // Listen for Safari wireless AirPlay target status changes
     videoEl.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', () => {
       const wireless = Boolean(videoEl.webkitCurrentPlaybackTargetIsWireless);
+      videoEl.muted = !wireless;
       if (wireless) {
         this.activeMethod = 'airplay';
         this.deviceName = 'AirPlay TV';
@@ -239,22 +259,24 @@ export class CastBridge {
         this.deviceName = null;
       }
       this._emitStatus();
-    });
+    }, options);
 
     // Listen for W3C Remote Playback connection events
     if (videoEl.remote) {
       videoEl.remote.addEventListener('connect', () => {
+        videoEl.muted = false;
         this.activeMethod = 'airplay';
         this.deviceName = 'Wireless Display';
         this._emitStatus();
-      });
+      }, options);
       videoEl.remote.addEventListener('disconnect', () => {
+        videoEl.muted = true;
         if (this.activeMethod === 'airplay') {
           this.activeMethod = null;
           this.deviceName = null;
           this._emitStatus();
         }
-      });
+      }, options);
     }
   }
 
@@ -268,22 +290,27 @@ export class CastBridge {
     // Safari iOS / macOS native AirPlay Picker
     if (typeof videoEl.webkitShowPlaybackTargetPicker === 'function') {
       videoEl.webkitShowPlaybackTargetPicker();
-      this.activeMethod = 'airplay';
-      this.deviceName = 'AirPlay Target';
-      this._emitStatus();
-      return { method: 'airplay', deviceName: 'AirPlay' };
+      return;
     }
 
     // W3C Remote Playback API (Chrome Android / Desktop / Cast video sink)
     if (videoEl.remote && typeof videoEl.remote.prompt === 'function') {
       await videoEl.remote.prompt();
-      this.activeMethod = 'airplay';
-      this.deviceName = 'Remote Playback TV';
-      this._emitStatus();
-      return { method: 'airplay', deviceName: 'Remote Playback TV' };
+      return;
     }
 
     throw new Error('AirPlay / Remote Playback picker is not available in this browser.');
+  }
+
+  detachAirPlayStream() {
+    this.airplayListeners?.abort();
+    for (const track of this.airplayStream?.getVideoTracks() ?? []) track.stop();
+    if (this.airplayVideo) this.airplayVideo.srcObject = null;
+    this.airplayStream = this.airplayVideo = this.airplayCanvas = null;
+    if (this.activeMethod === 'airplay') {
+      this.activeMethod = this.deviceName = null;
+      this._emitStatus();
+    }
   }
 
   // --- 4. Universal Smart Cast (auto-picks best available native protocol!) ---
@@ -311,6 +338,16 @@ export class CastBridge {
     const win = window.open(tvUrl, name, 'width=1280,height=740');
     if (win) {
       this.tvWindow = win;
+      clearInterval(this.windowTimer);
+      this.windowTimer = setInterval(() => {
+        if (!win.closed) return;
+        clearInterval(this.windowTimer);
+        this.tvWindow = null;
+        if (this.activeMethod === 'window') {
+          this.activeMethod = this.deviceName = null;
+          this._emitStatus();
+        }
+      }, 1000);
       this.activeMethod = 'window';
       this.deviceName = 'TV Screen Window';
       this._emitStatus();
@@ -320,6 +357,9 @@ export class CastBridge {
   }
 
   stopCasting() {
+    clearTimeout(this.castRetry);
+    clearInterval(this.windowTimer);
+    this.detachAirPlayStream();
     if (this.castSession) {
       this.castSession.endSession(true);
       this.castSession = null;

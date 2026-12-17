@@ -287,8 +287,21 @@
   box-shadow: var(--k-lift);
 }
 .airplay-pip video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #2A323A; }
-.airplay-pip-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; font-weight: 800; font-size: 0.85rem; }
-.airplay-pip-actions { display: flex; gap: 6px; }
+.airplay-pip-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; font-weight: 800; font-size: 0.85rem; }
+.airplay-pip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+body.mirroring[data-view='play'] { overflow: hidden; }
+body.mirroring .ctrl-play.is-entering, body.mirroring .ctrl-play.is-entering > .pad { animation: none; }
+body.mirroring[data-view='play'] .pad {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  border: none;
+  border-radius: 0;
+  background: black;
+}
+body.mirroring[data-view='play'] .pad > :not(.pad-canvas) { display: none; }
+body.mirroring[data-view='play'] .pad-canvas { display: block; opacity: 1; }
+#btn-end-mirror { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; z-index: 41; }
 
 .ctrl-view { display: flex; flex-direction: column; gap: 14px; }
 .ctrl-view.is-entering { animation: view-in 0.5s var(--k-bounce) both; }
@@ -306,6 +319,20 @@
 }
 
 .ctrl-section { display: flex; flex-direction: column; gap: 6px; }
+.invite-row, .quick-search {
+  padding: 14px 18px;
+  background: var(--panel);
+  border: 2px solid var(--edge);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-1);
+}
+.invite-row { display: flex; align-items: center; justify-content: space-between; }
+#invite-code { letter-spacing: 0.1em; font-size: 1.4rem; }
+.quick-search { text-align: center; }
+.quick-search h2 { margin: 0.4rem 0; }
+.quick-search p { margin: 0; }
+.quick-search progress { width: 100%; accent-color: var(--cyan-deep); margin: 12px 0; }
+.ctrl-lobby.searching :is(.ctrl-section, .ctrl-settings-card, .invite-row) { display: none; }
 .ctrl-section > .label { padding-left: 6px; }
 
 /* ---------- Avatar card ---------- */
@@ -1247,6 +1274,8 @@ body[data-view='error'] .airplay-pip { display: none; }
 }
 
 @media (max-width: 360px) {
+  .ctrl-meta { flex-wrap: wrap; }
+  .ctrl-meta #seat-role { display: none; }
   .avatar-card-top { grid-template-columns: 96px 1fr; }
   .avatar-dice { left: 68px; }
   .seat-pick { grid-template-columns: 46px 1fr; }

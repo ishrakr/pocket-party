@@ -1,7 +1,7 @@
 {
   "name": "pocket-party",
   "version": "1.0.0",
-  "description": "PocketParty — Web-based motion-controlled party tennis for TV casting (Google Cast, AirPlay, Presentation API) with phone IMU rackets and 1-4 player multiplayer.",
+  "description": "PocketParty — WebRTC multiplayer tennis and bowling for phones and TVs.",
   "type": "module",
   "repository": {
     "type": "git",
@@ -17,7 +17,10 @@
     "dev": "node --watch server/index.js",
     "test": "node --test tests/*.test.js"
   },
+  "dependencies": {
+    "werift": "0.29.4"
+  },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   }
 }

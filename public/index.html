@@ -27,32 +27,41 @@
 
     <section class="hero" data-enter>
       <div id="hero-miis" class="hero-miis" aria-hidden="true"></div>
-      <h1 class="display">Your phone is the <span class="hl">racket.</span></h1>
-      <p>Tennis and bowling on the big screen. Swing your phone to play with up to four friends. Nothing to install.</p>
+      <h1 class="display">Ready to <span class="hl">play?</span></h1>
+      <p>Play on your phone or bring the match to your TV. Swing or swipe to play.</p>
     </section>
 
     <main class="channels" data-enter>
-      <section class="channel channel-host" style="--i:0" aria-labelledby="host-title">
+      <section class="channel channel-quick" style="--i:0" aria-labelledby="quick-title">
+        <div class="channel-art" aria-hidden="true"><svg class="icon"><use href="/icons.svg#i-play"/></svg></div>
+        <h2 id="quick-title" class="channel-title">Quick Play</h2>
+        <p class="channel-text">Find an opponent online. After 15 seconds, the computer steps in.</p>
+        <div class="channel-actions">
+          <a class="btn btn-gold btn-block" href="/play?quick=tennis"><svg class="icon" aria-hidden="true"><use href="/icons.svg#g-tennis"/></svg>Tennis</a>
+          <a class="btn btn-line btn-block" href="/play?quick=bowling"><svg class="icon" aria-hidden="true"><use href="/icons.svg#g-bowling"/></svg>Bowling</a>
+        </div>
+      </section>
+      <section class="channel channel-host" style="--i:1" aria-labelledby="host-title">
         <div class="channel-art" aria-hidden="true">
           <svg class="icon"><use href="/icons.svg#i-cast"/></svg>
         </div>
-        <h2 id="host-title" class="channel-title">Host a game</h2>
-        <p class="channel-text">Send the court to your TV. This phone becomes player 1.</p>
+        <h2 id="host-title" class="channel-title">Private room</h2>
+        <p class="channel-text">Share a four-character code with friends. Up to four players.</p>
         <div class="channel-actions">
-          <button id="btn-cast-and-play" class="btn btn-primary btn-lg btn-block">
-            <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg>
-            Cast to TV
-          </button>
-          <button id="btn-airplay-and-play" class="link-btn" type="button">Use AirPlay instead</button>
+          <a href="/play" class="btn btn-primary btn-lg btn-block">Create room</a>
+          <div class="cast-links">
+            <a href="/play?cast=auto" class="link-btn"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg>Google Cast</a>
+            <a href="/play?airplay=1" class="link-btn"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-airplay"/></svg>AirPlay</a>
+          </div>
         </div>
       </section>
 
-      <section class="channel channel-join" style="--i:1" aria-labelledby="join-title">
+      <section class="channel channel-join" style="--i:2" aria-labelledby="join-title">
         <div class="channel-art" aria-hidden="true">
           <svg class="icon"><use href="/icons.svg#i-users"/></svg>
         </div>
-        <h2 id="join-title" class="channel-title">Join a game</h2>
-        <p class="channel-text">Type the code on the TV, or scan its QR code.</p>
+        <h2 id="join-title" class="channel-title">Join by code</h2>
+        <p class="channel-text">Enter your friend’s room code or scan the QR code on the TV.</p>
         <div class="channel-actions">
           <form id="join-form" class="code-form" autocomplete="off">
             <label for="input-room-code" class="sr-only">Room code</label>
@@ -63,27 +72,16 @@
         </div>
       </section>
 
-      <a class="channel channel-tv" style="--i:2" href="/tv.html">
-        <div class="channel-art" aria-hidden="true">
-          <svg class="icon"><use href="/icons.svg#i-tv"/></svg>
-        </div>
-        <h2 class="channel-title">This is the TV</h2>
-        <p class="channel-text">Open the big screen here and let phones join it.</p>
-        <span class="channel-go">
-          Open TV screen
-          <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-chevron-right"/></svg>
-        </span>
-      </a>
     </main>
 
     <section class="demo-strip" data-enter>
       <div class="demo-strip-art" aria-hidden="true">
         <span class="mini-phone"></span><span class="mini-tv"></span><span class="mini-phone"></span>
       </div>
-      <p><strong>No TV nearby?</strong> Play on this screen with two keyboard players side by side.</p>
-      <a href="/demo.html" class="btn btn-gold">
-        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-keyboard"/></svg>
-        Try it here
+      <p><strong>This is the TV?</strong> Open a big-screen room and scan the QR code with your phones.</p>
+      <a href="/tv" class="btn btn-line">
+        <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-tv"/></svg>
+        Open TV screen
       </a>
     </section>
 

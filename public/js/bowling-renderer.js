@@ -142,9 +142,11 @@ export class BowlingRenderer {
 
   start() {
     if (this._raf !== null) return;
-    this._lastFrame = performance.now();
+    // The first frame timestamp can predate start() in a busy tab. A negative
+    // clock would index the moving aim dot before the start of its path.
+    this._lastFrame = null;
     const tick = (now) => {
-      const dt = Math.min((now - this._lastFrame) / 1000, 0.05);
+      const dt = Math.min((now - (this._lastFrame ?? now)) / 1000, 0.05);
       this._lastFrame = now;
       this.render(dt);
       this._raf = requestAnimationFrame(tick);

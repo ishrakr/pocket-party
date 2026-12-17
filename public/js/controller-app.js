@@ -13,8 +13,10 @@ import { drawCountdown } from '/js/hud-theme.js';
 
 const params = new URLSearchParams(window.location.search);
 let roomCode = (params.get('room') || '').toUpperCase().trim();
+let joinBaseUrl = location.origin;
 const autoCastMode = params.get('cast') || '';
 const autoAirplay = params.get('airplay') === '1';
+const quickGame = params.get('quick');
 // Zero-based seat index (the TV links use the one-based player number instead)
 const urlSeat = /^[0-3]$/.test(params.get('seat') || '') ? Number(params.get('seat')) : undefined;
 
@@ -153,10 +155,11 @@ let bowlLaneX = 0.08;
 let currentRoom = null;
 let currentState = null;
 let phoneSoundEnabled = localStorage.getItem('pocketparty_sound') !== 'off';
-let padViewEnabled = localStorage.getItem('pocketparty_padview') !== 'off';
+let padViewEnabled = Boolean(quickGame) || localStorage.getItem('pocketparty_padview') !== 'off';
 let airplayRenderer = null;
 let airplayRendererGameId = GAMES.TENNIS.id;
 let airplayCanvas = null;
+let mirroring = false;
 let padRenderer = null;
 let padRendererGameId = '';
 let currentView = 'lobby';
@@ -242,9 +245,13 @@ for (const dlg of [castModal, settingsModal]) {
 const audio = new TennisAudio();
 const socket = new GameSocket();
 const castBridge = new CastBridge({
-  roomCode,
+  roomCode: '',
+  onMessage: (msg) => {
+    if (msg?.type === 'CAST_TIMEOUT') castHelp('The receiver did not join. Check the Cast app ID or use Screen Mirroring.');
+  },
   onStatusChange: (status) => {
     updateCastUI(status);
+    if (status.active) $('cast-help').classList.add('hidden');
     socket.send({
       type: MSG.CAST_STATUS,
       active: status.active,
@@ -257,11 +264,10 @@ const castBridge = new CastBridge({
 fetch('/api/config')
   .then((r) => r.json())
   .then((cfg) => {
-    if (cfg.castAppId && !castBridge.castAppId) {
-      castBridge.setCastAppId(cfg.castAppId);
-    } else if (castBridge.castAppId) {
-      castBridge.initGoogleCast();
-    }
+    joinBaseUrl = cfg.joinBaseUrl || location.origin;
+    if (joined) updateCastUI(currentCastStatus());
+    castBridge.castAppId ||= cfg.castAppId;
+    castBridge.initGoogleCast();
   })
   .catch(() => {});
 
@@ -417,25 +423,24 @@ function feedsGame(state, gameId) {
 
 function createRenderer(gameId, canvas, options) {
   const r = gameId === GAMES.BOWLING.id ? new BowlingRenderer(canvas, options) : new CourtRenderer(canvas, options);
-  r.pov = mySeat;
   r.setRoomCode(roomCode);
   if (currentState && feedsGame(currentState, gameId)) r.updateState(currentState);
   return r;
 }
 
 function sizePadCanvas() {
-  const rect = racketPad.getBoundingClientRect();
+  const rect = { width: racketPad.clientWidth, height: racketPad.clientHeight };
   if (!rect.width || !rect.height) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-  const w = Math.round(Math.min(rect.width * dpr, 640));
+  const w = Math.round(Math.min(rect.width * dpr, mirroring ? 1600 : 640));
   const h = Math.round(w * (rect.height / rect.width));
   if (padCanvas.width !== w) padCanvas.width = w;
   if (padCanvas.height !== h) padCanvas.height = h;
 }
 
 function syncPadRenderer() {
-  const live = padViewEnabled && currentView === 'play' && !document.hidden;
-  setData(racketPad, 'live', String(padViewEnabled));
+  const live = (mirroring || padViewEnabled) && currentView === 'play' && !document.hidden;
+  setData(racketPad, 'live', String(mirroring || padViewEnabled));
   if (!live) {
     padRenderer?.stop();
     return;
@@ -447,7 +452,8 @@ function syncPadRenderer() {
     sizePadCanvas();
     padRenderer = createRenderer(gameId, padCanvas, { showEmbeddedHud: false, pov: mySeat });
   }
-  padRenderer.pov = mySeat;
+  padRenderer.showEmbeddedHud = mirroring;
+  padRenderer.pov = mirroring ? 'auto' : mySeat;
   padRenderer.start();
 }
 
@@ -633,7 +639,7 @@ function ensureAirPlayRendererForGame(gameId) {
   if (!airplayCanvas || !airplayRenderer || airplayRendererGameId === normalized) return;
   airplayRenderer.stop();
   airplayRendererGameId = normalized;
-  airplayRenderer = createRenderer(normalized, airplayCanvas, { showEmbeddedHud: true, pov: mySeat });
+  airplayRenderer = createRenderer(normalized, airplayCanvas, { showEmbeddedHud: true, pov: 'auto' });
   airplayRenderer.start();
 }
 
@@ -643,7 +649,7 @@ function ensureAirPlayStreamReady() {
   airplayCanvas.width = 1280;
   airplayCanvas.height = 720;
   airplayRendererGameId = activeGameId;
-  airplayRenderer = createRenderer(activeGameId, airplayCanvas, { showEmbeddedHud: true, pov: mySeat });
+  airplayRenderer = createRenderer(activeGameId, airplayCanvas, { showEmbeddedHud: true, pov: 'auto' });
   airplayRenderer.start();
   castBridge.attachAirPlayStream(airplayVideo, airplayCanvas, audio.getMediaStreamTrack());
 }
@@ -656,11 +662,12 @@ const METHOD_LABELS = {
 };
 
 function ownScreenLink() {
-  return `${window.location.origin}/tv?room=${roomCode || ''}&pov=${mySeat + 1}`;
+  return `${joinBaseUrl}/tv?room=${roomCode}&pov=${mySeat + 1}`;
 }
 
 function updateCastUI(status) {
-  setText(castTvUrl, `${window.location.host}/tv?room=${roomCode || ''}`);
+  $('btn-stop-cast').classList.toggle('hidden', !status.active && !airplayRenderer && !castBridge.castSession && !castBridge.presentationConnection);
+  setText(castTvUrl, `${joinBaseUrl.replace(/^https?:\/\//, '')}/tv?room=${roomCode}`);
   setText(ownScreenUrl, ownScreenLink());
   if (status.active) {
     const name = status.deviceName || METHOD_LABELS[status.method] || 'TV';
@@ -682,27 +689,36 @@ function currentCastStatus() {
 
 // --- Socket handlers ---
 function joinRoom() {
-  if (roomCode) {
+  const profile = { role: 'controller', name: myName || undefined, handedness: myHand, avatar: myAvatar };
+  if (roomCode || params.has('room')) {
     socket.send({
       type: MSG.JOIN_ROOM,
-      role: 'controller',
+      ...profile,
       roomCode,
-      createIfMissing: true,
-      preferredSeat: hasJoinedOnce ? mySeat : urlSeat,
-      name: myName || undefined,
-      handedness: myHand,
-      avatar: myAvatar
+      preferredSeat: hasJoinedOnce ? mySeat : urlSeat
     });
+  } else if (quickGame) {
+    socket.send({ type: MSG.QUICK_PLAY, ...profile, gameId: quickGame });
   } else {
-    socket.send({
-      type: MSG.CREATE_ROOM,
-      role: 'controller',
-      name: myName || undefined,
-      handedness: myHand,
-      avatar: myAvatar
-    });
+    socket.send({ type: MSG.CREATE_ROOM, ...profile });
   }
 }
+
+$('copy-invite').addEventListener('click', async () => {
+  if (!joined) return;
+  const link = `${joinBaseUrl}/play?room=${encodeURIComponent(roomCode)}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Invite copied');
+  } catch {
+    window.prompt('Copy this invite link', link);
+  }
+});
+
+$('quick-search').querySelector('a').addEventListener('click', () => {
+  socket.send({ type: MSG.LEAVE_ROOM });
+  socket.close();
+});
 
 socket.on('open', () => {
   connMeta.dataset.conn = 'on';
@@ -715,37 +731,45 @@ socket.on('close', () => {
   connMeta.dataset.conn = 'off';
   document.body.dataset.conn = 'off';
   document.body.dataset.joined = 'false';
+  btnCastTv.disabled = true;
   joined = false;
   setText(ctrlRtt, 'Reconnecting…');
 });
 
 socket.on('rtt', (ms) => {
-  setText(ctrlRtt, `${ms} ms`);
+  setText(ctrlRtt, `${socket.mode === 'rtc' ? 'WebRTC' : 'WS'} · ${ms} ms`);
 });
 
 socket.on(MSG.WELCOME, (msg) => {
+  const firstJoin = !hasJoinedOnce;
   joined = true;
+  btnCastTv.disabled = false;
   document.body.dataset.joined = 'true';
   myClientId = msg.clientId;
   mySeat = msg.seat;
   hasJoinedOnce = true;
   roomCode = msg.roomCode;
   roomPill.textContent = roomCode;
+  setText($('invite-code'), roomCode);
   castBridge.setRoomCode(roomCode);
   if (airplayRenderer) airplayRenderer.setRoomCode(roomCode);
   if (padRenderer) padRenderer.setRoomCode(roomCode);
   applySeatIdentity();
 
   const url = new URL(window.location.href);
-  if (url.searchParams.get('room') !== roomCode) {
+  if (firstJoin) {
     url.searchParams.set('room', roomCode);
     url.searchParams.delete('cast');
     url.searchParams.delete('airplay');
+    url.searchParams.delete('quick');
     window.history.replaceState({}, '', url.toString());
   }
 
   updateCastUI(currentCastStatus());
-  if (autoCastMode || autoAirplay) openSheet(castModal);
+  if (firstJoin && (autoCastMode || autoAirplay)) {
+    openSheet(castModal);
+    (autoAirplay ? btnCastAirplay : btnCastGoogle).focus();
+  }
 });
 
 // An error before a seat is granted means the join failed: show a way out instead of dead controls
@@ -797,8 +821,7 @@ function seatRoleText(s, isBowling) {
 function applySeatIdentity() {
   setVar(document.body, '--me', seatCss(mySeat));
   setText(seatBadgeNum, String(mySeat + 1));
-  if (padRenderer) padRenderer.pov = mySeat;
-  if (airplayRenderer) airplayRenderer.pov = mySeat;
+  if (padRenderer) padRenderer.pov = mirroring ? 'auto' : mySeat;
   setText(ownScreenUrl, ownScreenLink());
 }
 
@@ -846,6 +869,14 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
   }
 
   renderSeatPicker(room);
+  ctrlLobbyView.classList.toggle('searching', room.quickPlay);
+  btnModalLobby.classList.toggle('hidden', room.quickPlay);
+  $('quick-search').classList.toggle('hidden', !room.quickPlay);
+  if (room.quickPlay) {
+    setText($('quick-game'), isBowling ? 'Quick Play · Bowling' : 'Quick Play · Tennis');
+    setText(startLabel, 'Play the computer now');
+    setText(ctrlLobbyTip, 'Your match starts as soon as another player joins.');
+  }
 
   if (room.phase === PHASE.LOBBY) setView('lobby');
   else if (room.phase === PHASE.MATCH_OVER) setView('over');
@@ -927,7 +958,7 @@ function updateCountdown(state) {
   if (!visible) return;
   const width = countdownCanvas.clientWidth * 2;
   const height = countdownCanvas.clientHeight * 2;
-  if (width && height) {
+  if (!mirroring && width && height) {
     if (countdownCanvas.width !== width) countdownCanvas.width = width;
     if (countdownCanvas.height !== height) countdownCanvas.height = height;
     const ctx = countdownCanvas.getContext('2d');
@@ -948,6 +979,10 @@ function updateCountdown(state) {
 
 socket.on(MSG.GAME_STATE, ({ state }) => {
   currentState = state;
+  if (state.searchSeconds != null) {
+    setText($('quick-seconds'), String(state.searchSeconds));
+    $('quick-progress').value = 15 - state.searchSeconds;
+  }
   if (state.gameId && state.gameId !== activeGameId) {
     activeGameId = state.gameId;
     ensureAirPlayRendererForGame(activeGameId);
@@ -1360,6 +1395,44 @@ btnCtrlRematch.addEventListener('click', () => {
 btnCtrlLobby.addEventListener('click', () => socket.send({ type: MSG.RETURN_LOBBY }));
 
 // --- Cast sheet ---
+function castHelp(message) {
+  updateCastUI(currentCastStatus());
+  setText($('cast-help'), message);
+  $('cast-help').classList.remove('hidden');
+  openSheet(castModal);
+}
+
+function stopFeed() {
+  airplayRenderer?.stop();
+  airplayRenderer = airplayCanvas = null;
+  airplayPip.classList.add('hidden');
+  castBridge.detachAirPlayStream();
+  audio.releaseMediaStream();
+  updateCastUI(currentCastStatus());
+}
+
+function setMirror(on) {
+  mirroring = on;
+  document.body.classList.toggle('mirroring', on);
+  $('btn-end-mirror').classList.toggle('hidden', !on);
+  closeSheet(castModal);
+  sizePadCanvas();
+  syncPadRenderer();
+}
+
+$('btn-stop-feed').addEventListener('click', stopFeed);
+$('btn-stop-cast').addEventListener('click', () => {
+  stopFeed();
+  castBridge.stopCasting();
+});
+$('btn-mirror').addEventListener('click', () => {
+  audio.unlock();
+  stopFeed();
+  setMirror(true);
+  toast('Mirror this screen from Control Center or Chrome. Tap or swipe the court to play.');
+});
+$('btn-end-mirror').addEventListener('click', () => setMirror(false));
+
 btnCastTv.addEventListener('click', () => {
   audio.unlock();
   updateCastUI(currentCastStatus());
@@ -1369,42 +1442,52 @@ btnCastTv.addEventListener('click', () => {
 btnCloseCastModal.addEventListener('click', () => closeSheet(castModal));
 
 btnCastGoogle.addEventListener('click', async () => {
+  audio.unlock();
   try {
     if (castBridge.capabilities.googleCast) {
       await castBridge.startGoogleCast();
+    } else if (castBridge.castAppId && castBridge.initializing) {
+      castHelp('Google Cast is not ready. Use Chrome over HTTPS with a registered receiver, or choose Screen Mirroring.');
+      return;
     } else if (castBridge.capabilities.presentation) {
       await castBridge.startPresentationCast();
     } else {
-      castBridge.openTVWindow();
-      toast('This browser can’t cast. Opened the TV view in a new window instead.');
+      castHelp('Use Chrome’s Cast tab option with Screen Mirroring, or open the TV link below.');
+      return;
     }
     closeSheet(castModal);
   } catch (err) {
-    if (err?.name !== 'AbortError') {
-      toast(err?.message || 'Casting didn’t start. Open the TV link in the TV’s browser instead.', 'error');
+    if (err?.name !== 'AbortError' && err !== 'cancel') {
+      castHelp('Couldn’t start Google Cast. Check the receiver and Wi-Fi, or choose Screen Mirroring.');
     }
   }
 });
 
 const triggerAirplayPicker = async () => {
   audio.unlock();
-  ensureAirPlayStreamReady();
-  airplayPip.classList.remove('hidden');
   try {
+    if (!castBridge.capabilities.airplay) throw new Error('No AirPlay picker');
+    ensureAirPlayStreamReady();
+    airplayPip.classList.remove('hidden');
     await castBridge.promptAirPlayOrRemotePlayback();
+    closeSheet(castModal);
   } catch {
-    toast('AirPlay feed is ready. Pick your TV from the AirPlay button in Safari.');
+    stopFeed();
+    castHelp('Choose Screen Mirroring below, then open Control Center → Screen Mirroring and select your Apple TV.');
   }
-  closeSheet(castModal);
 };
 
 btnCastAirplay.addEventListener('click', triggerAirplayPicker);
 btnAirplayPickerInline.addEventListener('click', triggerAirplayPicker);
-btnHidePip.addEventListener('click', () => airplayPip.classList.add('hidden'));
+btnHidePip.addEventListener('click', () => {
+  if (castBridge.activeMethod === 'airplay') airplayPip.classList.add('hidden');
+  else stopFeed();
+});
 
 btnCastWindow.addEventListener('click', () => {
-  castBridge.openTVWindow();
-  closeSheet(castModal);
+  const res = castBridge.openTVWindow();
+  if (res.method === 'link') castHelp('Pop-up blocked. Open the TV link below in another browser.');
+  else closeSheet(castModal);
 });
 
 btnOwnOpen.addEventListener('click', () => {

@@ -43,6 +43,13 @@ export class TennisAudio {
     return this.streamDest?.stream?.getAudioTracks?.()[0] || null;
   }
 
+  releaseMediaStream() {
+    if (!this.streamDest) return;
+    this.masterGain.disconnect(this.streamDest);
+    for (const track of this.streamDest.stream.getTracks()) track.stop();
+    this.streamDest = null;
+  }
+
   _buildNoiseBuffer() {
     const length = this.ctx.sampleRate * 1.2;
     const buf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);

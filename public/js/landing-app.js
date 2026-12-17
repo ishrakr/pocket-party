@@ -3,8 +3,6 @@ import { CastBridge } from '/js/cast-bridge.js';
 import { miiSVG } from '/js/mii.js';
 import { MII_COLORS, SKIN_TONES, HAIR_COLORS, HAIR_STYLES } from '/shared/protocol.js';
 
-const btnCastAndPlay = document.getElementById('btn-cast-and-play');
-const btnAirplayAndPlay = document.getElementById('btn-airplay-and-play');
 const joinForm = document.getElementById('join-form');
 const inputRoomCode = document.getElementById('input-room-code');
 const joinError = document.getElementById('join-error');
@@ -39,11 +37,8 @@ function renderCapabilities() {
 fetch('/api/config')
   .then((r) => r.json())
   .then((cfg) => {
-    if (cfg.castAppId && !bridge.castAppId) {
-      bridge.setCastAppId(cfg.castAppId);
-    } else if (bridge.castAppId) {
-      bridge.initGoogleCast();
-    }
+    bridge.castAppId ||= cfg.castAppId;
+    bridge.initGoogleCast().then(renderCapabilities);
     inputCastAppId.value = bridge.castAppId || cfg.castAppId || '';
 
     const base = cfg.joinBaseUrl || window.location.origin;
@@ -84,25 +79,6 @@ function renderHeroMiis() {
 }
 
 renderHeroMiis();
-
-async function createRoomCode() {
-  const res = await fetch('/api/rooms', { method: 'POST' });
-  const data = await res.json();
-  return data.roomCode;
-}
-
-async function hostAndGo(btn, query) {
-  btn.disabled = true;
-  try {
-    const code = await createRoomCode();
-    window.location.href = `/controller.html?room=${encodeURIComponent(code)}&${query}`;
-  } catch {
-    window.location.href = `/controller.html?${query}`;
-  }
-}
-
-btnCastAndPlay.addEventListener('click', () => hostAndGo(btnCastAndPlay, 'cast=auto'));
-btnAirplayAndPlay.addEventListener('click', () => hostAndGo(btnAirplayAndPlay, 'airplay=1'));
 
 inputRoomCode.addEventListener('input', () => {
   const cleaned = inputRoomCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '');

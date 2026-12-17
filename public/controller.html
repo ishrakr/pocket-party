@@ -27,7 +27,7 @@
         </div>
       </div>
     </div>
-    <button id="btn-cast-tv" class="ctrl-cast-btn" type="button">
+    <button id="btn-cast-tv" class="ctrl-cast-btn" type="button" disabled>
       <svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg>
       <span id="cast-btn-label">Cast</span>
     </button>
@@ -50,12 +50,24 @@
         <div class="airplay-pip-actions">
           <button id="btn-airplay-picker-inline" class="btn btn-primary btn-sm" type="button">Choose TV</button>
           <button id="btn-hide-pip" class="btn btn-line btn-sm" type="button">Hide</button>
+          <button id="btn-stop-feed" class="btn btn-line btn-sm" type="button">Stop</button>
         </div>
       </div>
     </div>
 
     <!-- Lobby -->
     <section id="ctrl-lobby-view" class="ctrl-view ctrl-lobby" data-view="lobby">
+      <div id="quick-search" class="quick-search hidden">
+        <div class="label" id="quick-game">Quick Play</div>
+        <h2>Finding an opponent…</h2>
+        <p>Computer match in <strong id="quick-seconds">15</strong> seconds</p>
+        <progress id="quick-progress" max="15" value="0" aria-label="Opponent search"></progress>
+        <a class="link-btn" href="/">Cancel search</a>
+      </div>
+      <div class="invite-row">
+        <span>Room <strong id="invite-code">····</strong></span>
+        <button id="copy-invite" class="btn btn-line btn-sm" type="button">Copy invite</button>
+      </div>
       <div class="avatar-card" style="--i:0">
         <div class="avatar-card-top">
           <div id="avatar-stage" class="avatar-stage">
@@ -343,19 +355,28 @@
         </button>
       </div>
       <div id="cast-status-line" class="cast-status" data-state="off"><span class="dot"></span><span id="cast-status-text">Not casting</span></div>
+      <button class="btn btn-line hidden" id="btn-stop-cast" type="button">Stop casting</button>
+      <p class="note hidden" id="cast-help" role="status"></p>
       <div class="option-list">
         <button id="btn-cast-google" class="ctrl-option" type="button">
           <span class="ctrl-option-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-cast"/></svg></span>
           <span class="ctrl-option-text">
             <span class="option-title">Chromecast or Google TV</span>
-            <span class="option-sub">Works in Chrome on Android and desktop</span>
+            <span class="option-sub">Use Chrome on Android or desktop</span>
           </span>
         </button>
         <button id="btn-cast-airplay" class="ctrl-option" type="button">
           <span class="ctrl-option-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-airplay"/></svg></span>
           <span class="ctrl-option-text">
             <span class="option-title">AirPlay</span>
-            <span class="option-sub">Streams your view from this phone to an Apple TV</span>
+            <span class="option-sub">Choose an Apple TV in Safari</span>
+          </span>
+        </button>
+        <button id="btn-mirror" class="ctrl-option" type="button">
+          <span class="ctrl-option-icon"><svg class="icon" aria-hidden="true"><use href="/icons.svg#i-tv"/></svg></span>
+          <span class="ctrl-option-text">
+            <span class="option-title">Screen Mirroring</span>
+            <span class="option-sub">Use AirPlay in Control Center or cast this tab in Chrome. Turn sideways for a full court.</span>
           </span>
         </button>
         <button id="btn-cast-window" class="ctrl-option" type="button">
@@ -385,6 +406,8 @@
       <p class="note">On a smart TV or laptop, open <span id="cast-tv-url" class="url"></span> in its browser. This phone stays the controller.</p>
     </div>
   </dialog>
+
+  <button class="btn btn-line btn-sm hidden" id="btn-end-mirror" type="button">Exit TV view</button>
 
   <dialog id="settings-modal" class="sheet ctrl-sheet" aria-labelledby="settings-title">
     <div class="sheet-body">

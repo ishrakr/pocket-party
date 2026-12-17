@@ -312,9 +312,9 @@ export class CourtRenderer {
 
   start() {
     if (this._raf) return;
-    this._lastFrame = performance.now();
+    this._lastFrame = null;
     const tick = (now) => {
-      const dt = Math.min((now - this._lastFrame) / 1000, 0.05);
+      const dt = Math.min((now - (this._lastFrame ?? now)) / 1000, 0.05);
       this._lastFrame = now;
       this.render(dt);
       this._raf = requestAnimationFrame(tick);

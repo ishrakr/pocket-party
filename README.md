@@ -1,15 +1,19 @@
 # 🎾 PocketParty
 
-A **100% web-based motion-controlled party tennis game** built for **Google Cast**, **Apple AirPlay**, and **1–4 player multiplayer** — cast the 3D court to your TV and immediately swing the very phone you casted with as a wireless motion-sensing tennis racket!
+Play motion-controlled tennis and bowling on phones, browsers and TVs. The server runs one simulation per room; players and displays exchange inputs, scores and live game snapshots over WebRTC data channels.
+
+- **Quick Play:** choose Tennis or Bowling to match with the next person looking for the same sport. After 15 seconds, a computer opponent joins instead. Choose **Play the computer now** to skip the search.
+- **Private room:** create a room on a phone or open `/tv` on a big screen. Send **Copy invite**, share the four-character code, or scan the TV’s QR code. Up to four people can play. Rooms are unlisted; anyone with the code can join. An empty room expires after 90 seconds.
+- **Join by code:** enter the code on the home page. A missing or expired code shows an error instead of creating a different room.
 
 ---
 
 ## ✨ Features
 
 - **Real Web Casting + Phone-as-Controller Flow**
-  - **Google Cast Web Sender & Custom Web Receiver (`/receiver.html`)**: Connects over `urn:x-cast:com.pocketparty.tennis` + low-latency WebSockets so up to 4 phones play together on one Chromecast.
-  - **W3C Presentation API (`PresentationRequest`)**: Cast `/tv.html` directly from Chrome (Android / Desktop) to Cast displays or secondary monitors with **zero Cast Developer registration required**.
-  - **Apple AirPlay & W3C Remote Playback**: Renders a live 1280×720 3D court stream (`canvas.captureStream` + Web Audio track) into an AirPlay-enabled `<video x-webkit-airplay="allow">` element via `webkitShowPlaybackTargetPicker()` / `video.remote.prompt()`, keeping your phone in full-screen **Motion Racket Controller** mode while the TV displays the match!
+  - **Google Cast Web Sender & Custom Web Receiver (`/receiver.html`)**: The sender passes the room code via `urn:x-cast:com.pocketparty.tennis`. The TV joins the game directly and confirms the room to the phone.
+  - **W3C Presentation API (`PresentationRequest`)**: Open `/tv.html` on compatible secondary displays. Device availability depends on the browser and receiver.
+  - **AirPlay:** In Safari, try **Cast → AirPlay** for a live canvas feed. Some Apple devices cannot send a MediaStream through the video picker. For those, use **Cast → Screen Mirroring**, select the Apple TV in Control Center → Screen Mirroring, then rotate to landscape. Tap, swipe or use motion on the full-screen court. The same view works with Chrome’s Cast tab feature.
   - **Universal TV Screen + Scannable QR Code**: Open `/tv` on any Smart TV browser, Apple TV Mirroring, or HDMI laptop — a crisp QR Code & 4-character Room Code let up to 4 phones join in seconds.
 - **Arcade Motion Tennis Gameplay & Physics**
   - **60 Hz Authoritative 3D Physics Engine**: Gravity, air drag, **Magnus spin physics** (heavy topspin dips & kicks forward; backspin slice floats & skids low), net-cord deflections, serve **Let** replays, line calls, **Fault / Double Fault**, **Deuce / Advantage**, and realistic ball bounce decals.
@@ -31,7 +35,7 @@ A **100% web-based motion-controlled party tennis game** built for **Google Cast
   - **Aim guide**: the dotted line on the lane shows exactly where your ball will go. It starts **straight at the pocket**; slide the lane position, then choose **Hook left / Straight / Hook right**. A hook skids straight through the oil and curves in the dry back half of the lane, so start wide and let it come back. The guide uses the same physics as the server, so it matches the real shot.
   - **Locked lineup**: once a match starts, the bowling order is fixed. If a phone drops, a CPU bowls that seat until the end of the match, and the same phone (or the next one to join) takes the seat back as soon as it reconnects. **Rematch** and **Back to lobby** rebuild the lineup from whoever is connected.
 - **Live singles stays singles**: a third phone that tries to join a running singles tennis match, or a bowling match with no free seat, is told to wait for the next game instead of silently becoming a spectator or switching the match to doubles.
-- **Zero External Runtime Dependencies**: Runs natively on Node.js 20+ with a built-in RFC 6455 WebSocket server, pure-JS ISO 18004 QR generator, synthesized Web Audio API sound effects, and automatic self-signed LAN HTTPS cert generation.
+- **Networking:** Node.js 22+ with `werift` for WebRTC and a built-in WebSocket signaling server. No camera or microphone permissions are needed.
 
 ---
 
@@ -39,10 +43,11 @@ A **100% web-based motion-controlled party tennis game** built for **Google Cast
 
 ### 1. Run Locally (HTTP — Instant Desktop / Split-Screen Play)
 ```bash
+npm ci --ignore-scripts
 npm start
 ```
 Open `http://localhost:3000` in your browser!
-- Click **Open split-screen demo** to play immediately on one computer.
+- Click **Try it here** to play immediately on one computer.
 - Or open `http://localhost:3000/tv` on your big screen and connect phones via `http://<your-lan-ip>:3000/play?room=XXXX`.
 
 ### 2. Run with HTTPS over LAN Wi-Fi (Recommended for Real iPhone / Android Motion Sensors!)
@@ -52,12 +57,12 @@ npm run start:https
 ```
 The server prints your exact LAN HTTPS URL (e.g. `https://192.168.1.42:3443`).
 1. Open that HTTPS URL on your phone (accept the local self-signed dev certificate once).
-2. Tap **Cast to TV** (or **Use AirPlay instead**).
+2. Choose **Google Cast** or **AirPlay** under **Private room**, then tap the corresponding option on the phone to open the device picker.
 3. Tap **Turn on motion** when prompted by iOS/Android, hold your phone pointing at the TV, tap the recenter (target) button, and swing!
 4. Friends scan the **QR Code** on the TV to join as Player 2, 3, or 4!
 
 ### 3. Optional: Native Google Cast Custom Web Receiver App ID
-Presentation API, AirPlay, and TV Browser modes work out of the box with no setup. If you also want native Chromecast app launching via the Google Cast SDK:
+The TV browser and screen mirroring need no app registration. For native Chromecast app launching via the Google Cast SDK:
 1. Host this server at a public HTTPS URL (or register your local testing Chromecast device in the [Google Cast SDK Developer Console](https://cast.google.com/publish/)).
 2. Register a Custom Web Receiver pointing to `https://<your-domain>/receiver.html`.
 3. Pass your Cast App ID via environment variable or enter it on the home page under **Casting and network setup**:
@@ -69,13 +74,17 @@ Presentation API, AirPlay, and TV Browser modes work out of the box with no setu
 
 ## ☁️ Deployment
 
-PocketParty has **zero npm runtime dependencies** and runs on any Node.js 20+ host with WebSocket support (`ws://` / `wss://`), providing `/health` (and `/healthz`) health check endpoints and reverse-proxy header awareness (`X-Forwarded-Proto`, `X-Forwarded-Host`).
+Run one Node.js 22+ instance per matchmaking pool. Rooms are in memory. Forward `/ws` upgrades and HTTP requests to the same instance. Health checks: `/health` and `/healthz`.
+
+**WebRTC connectivity:** Direct mode uses ICE-lite and requires a reachable server UDP address. For a LAN or a server with its own public IP, use host networking and optionally constrain the UDP ports with `RTC_PORT_RANGE`. Publishing only the HTTP port or routing HTTPS through a proxy does not expose UDP. Behind NAT, in a bridged container or on an HTTP-only platform, set the TURN variables below to use a relay. Use a TURN server with UDP enabled, authenticated allocations and private destinations blocked on public deployments. The browser must be able to reach its STUN service. Keep credentials server-side. If WebRTC is unavailable or fails, the same participant switches to WebSocket transport; the phone latency indicator shows `WebRTC` or `WS`.
 
 ### Environment Variables
 Copy `.env.example` if needed:
 - `PORT` — HTTP server port (default `3000`, automatically set by Render/Railway/Fly/Heroku).
 - `PUBLIC_URL` — Optional canonical public HTTPS URL (e.g. `https://pocketparty.example.com`) used for QR codes and phone join links when behind a proxy.
 - `CAST_APP_ID` — Optional Google Cast Custom Web Receiver App ID.
+- `RTC_PORT_RANGE` — optional UDP range, e.g. `45000-45100`.
+- `RTC_TURN_URL`, `RTC_TURN_USERNAME`, `RTC_TURN_CREDENTIAL` — relay URL (e.g. `turn:relay.example.com:3478`) and credentials. Set `RTC_STUN_URL` if the relay’s STUN service uses a different endpoint.
 - `HTTPS` — Set to `true` only when running standalone LAN HTTPS without a reverse proxy (cloud platforms terminate TLS at their edge).
 - `HTTPS_PORT` — Standalone LAN HTTPS port (default `3443`).
 
@@ -108,7 +117,7 @@ docker run -p 3000:3000 -e PUBLIC_URL=https://your-domain.example pocket-party
 
 ## 🧑‍🤝‍🧑 Two-player demo on one computer
 
-Open `http://localhost:3000/demo` (**Open split-screen demo** on the home page) to play both phones on one keyboard. The page shows the TV in the middle and a phone for each player:
+Open `http://localhost:3000/demo` (**Try it here** on the home page) to play both phones on one keyboard. The page shows the TV in the middle and a phone for each player:
 
 | | Player 1 | Player 2 |
 |---|---|---|

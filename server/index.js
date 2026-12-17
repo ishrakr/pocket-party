@@ -8,6 +8,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from './ws-server.js';
 import { RoomManager } from './room-manager.js';
+import { GameTransport, rtcConfig } from './game-transport.js';
 import { ensureSelfSignedCert, getLanIPs } from './certs.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -84,7 +85,8 @@ export function createAppServer(options = {}) {
 
   const roomManager = new RoomManager();
   const wss = new WebSocketServer({ path: '/ws' });
-  wss.on('connection', (ws) => roomManager.handleConnection(ws));
+  const rtc = rtcConfig();
+  wss.on('connection', (ws) => roomManager.handleConnection(new GameTransport(ws, rtc)));
 
   const requestHandler = (req, res) => {
     const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
@@ -127,7 +129,7 @@ export function createAppServer(options = {}) {
     // API: Server config & LAN/Public addresses (used to build scannable phone QR codes)
     if (pathname === '/api/config' && req.method === 'GET') {
       const lanIPs = getLanIPs();
-      const activePort = req.socket.encrypted ? httpsPort : port;
+      const activePort = req.socket.localPort;
       const hostnameOnly = hostHeader.replace(/:\d+$/, '').toLowerCase();
       const isLocalHost = !hostnameOnly || hostnameOnly === 'localhost' || hostnameOnly === '127.0.0.1' || hostnameOnly === '::1' || hostnameOnly === '[::1]';
       const isPublicDeployment = Boolean(publicUrl || !isLocalHost);
@@ -150,8 +152,8 @@ export function createAppServer(options = {}) {
         httpsEnabled: enableHttps,
         secure: isSecure,
         isPublicDeployment,
-        httpPort: port,
-        httpsPort: enableHttps ? httpsPort : null,
+        httpPort: httpServer.address().port,
+        httpsPort: httpsServer?.address()?.port ?? null,
         lanIPs,
         joinBaseUrl,
         activeRooms: roomManager.rooms.size

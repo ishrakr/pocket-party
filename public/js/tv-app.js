@@ -65,6 +65,7 @@ const socket = new GameSocket();
 
 let serverConfig = { joinBaseUrl: window.location.origin };
 let currentRoom = null;
+let joinedCode = '';
 let currentGameState = null;
 let lastQrUrl = '';
 let lineupCards = [];
@@ -293,6 +294,10 @@ function renderSeats(room) {
     }
   });
   setText(lobbyHint, lobbyHintText(room, isBowling));
+  document.querySelectorAll('#game-group button, .settings-row button').forEach((button) => {
+    button.disabled = room.quickPlay;
+  });
+  if (!isCastReceiver) setText($('start-caption'), room.quickPlay ? 'Play the computer now' : 'Start match');
   updateScreenLink();
 
   const gameId = room.gameId || GAMES.TENNIS.id;
@@ -436,12 +441,12 @@ function notePhase(phase) {
 
 function joinOrCreateDisplayRoom(code, method = castParam) {
   targetRoomCode = code || targetRoomCode;
+  if (!socket.connected || (isCastReceiver && !targetRoomCode)) return;
   if (targetRoomCode) {
     socket.send({
       type: MSG.JOIN_ROOM,
       role: 'display',
       roomCode: targetRoomCode,
-      createIfMissing: true,
       castMethod: method || 'tv_browser',
       deviceName: method === 'google_cast' ? 'Chromecast' : (method === 'presentation' ? 'Cast display' : 'TV screen')
     });
@@ -465,7 +470,27 @@ socket.on('open', () => {
   joinOrCreateDisplayRoom(targetRoomCode);
 });
 
+socket.on('close', () => {
+  joinedCode = '';
+  setCastBadge('Reconnecting…');
+});
+
+socket.on(MSG.ERROR, ({ message }) => {
+  currentRoom = null;
+  joinedCode = lastQrUrl = '';
+  resetSummary();
+  setText(joinUrlDisplay, message);
+  setText(roomCodeDisplay, '—');
+  qrCanvas.getContext('2d').clearRect(0, 0, qrCanvas.width, qrCanvas.height);
+  setText(lobbyHint, 'Check the room code, or open /tv to host a new room.');
+  showOverlay(lobbyOverlay, true);
+});
+
 socket.on(MSG.WELCOME, (msg) => {
+  joinedCode = msg.roomCode;
+  if (isCastReceiver) setCastBadge('Chromecast');
+  else if (castParam === 'presentation') setCastBadge('Casting');
+  else castBadge.classList.add('hidden');
   targetRoomCode = msg.roomCode;
   const url = new URL(window.location.href);
   if (url.searchParams.get('room') !== msg.roomCode) {
@@ -473,6 +498,10 @@ socket.on(MSG.WELCOME, (msg) => {
     window.history.replaceState({}, '', url.toString());
   }
   updateQrAndCode(msg.roomCode);
+  if (isCastReceiver) {
+    const context = window.cast?.framework?.CastReceiverContext?.getInstance();
+    context?.sendCustomMessage(CAST_NAMESPACE, undefined, { type: 'ROOM_JOINED', roomCode: msg.roomCode });
+  }
 });
 
 socket.on(MSG.ROOM_STATE, ({ room }) => {
@@ -497,6 +526,7 @@ socket.on(MSG.ROOM_STATE, ({ room }) => {
 
 socket.on(MSG.GAME_STATE, ({ state }) => {
   currentGameState = state;
+  if (state.searchSeconds != null) setText(lobbyHint, `Finding an opponent… Computer match in ${state.searchSeconds}s`);
   audio.countdown(state);
   if (state.gameId) ensureRendererForGame(state.gameId);
   renderer.updateState(state);
@@ -603,7 +633,7 @@ if (navigator.presentation?.receiver) {
       conn.addEventListener('message', (evt) => {
         try {
           const data = JSON.parse(evt.data);
-          if (data.type === 'JOIN_ROOM' && data.roomCode) {
+          if (data.type === 'JOIN_ROOM' && /^[A-Z0-9]{4,6}$/.test(data.roomCode) && data.roomCode !== joinedCode) {
             joinOrCreateDisplayRoom(data.roomCode, 'presentation');
           }
         } catch { /* ignore */ }
@@ -621,10 +651,15 @@ function initGoogleCastReceiverIfPresent() {
   try {
     const castCtx = window.cast.framework.CastReceiverContext.getInstance();
     castCtx.addCustomMessageListener(CAST_NAMESPACE, (evt) => {
-      const data = typeof evt.data === 'string' ? JSON.parse(evt.data) : evt.data;
-      if (data?.type === 'JOIN_ROOM' && data.roomCode) {
-        joinOrCreateDisplayRoom(data.roomCode, 'google_cast');
+      let data = evt.data;
+      if (typeof data === 'string') {
+        try { data = JSON.parse(data); } catch { return; }
       }
+      if (data?.type !== 'JOIN_ROOM' || !/^[A-Z0-9]{4,6}$/.test(data.roomCode)) return;
+      audio.unlock();
+      if (joinedCode === data.roomCode && socket.connected) {
+        castCtx.sendCustomMessage(CAST_NAMESPACE, evt.senderId, { type: 'ROOM_JOINED', roomCode: data.roomCode });
+      } else joinOrCreateDisplayRoom(data.roomCode, 'google_cast');
     });
     const opts = new window.cast.framework.CastReceiverOptions();
     opts.disableIdleTimeout = true;
@@ -635,10 +670,8 @@ function initGoogleCastReceiverIfPresent() {
 }
 
 if (isCastReceiver) {
-  window.addEventListener('load', () => {
-    initGoogleCastReceiverIfPresent();
-    setTimeout(initGoogleCastReceiverIfPresent, 1200);
-  });
+  initGoogleCastReceiverIfPresent();
+  window.addEventListener('load', initGoogleCastReceiverIfPresent, { once: true });
 }
 
 socket.connect();

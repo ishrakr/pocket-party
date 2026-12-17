@@ -1,6 +1,7 @@
-import { describe, it, after } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { RTCPeerConnection } from 'werift';
 import { WebSocketClient } from '../server/ws-server.js';
 import { createAppServer } from '../server/index.js';
 import { RoomManager } from '../server/room-manager.js';
@@ -51,12 +52,14 @@ describe('HTTP/HTTPS Server, RFC 6455 WebSockets & 4-Player Multiplayer Rooms', 
     if (server) await server.stop();
   });
 
-  it('starts HTTP + auto-generated HTTPS server and serves API and static routes', async () => {
+  before(async () => {
     server = createAppServer({ port: 0, httpsPort: 0, https: true });
     const ports = await server.start();
     httpPort = ports.httpPort;
     httpsPort = ports.httpsPort;
+  });
 
+  it('starts HTTP + auto-generated HTTPS server and serves API and static routes', async () => {
     assert.ok(httpPort > 0);
     assert.ok(httpsPort > 0);
 
@@ -96,6 +99,70 @@ describe('HTTP/HTTPS Server, RFC 6455 WebSockets & 4-Player Multiplayer Rooms', 
           assert.equal(depRes.status, 200, `Import "${match[1]}" from ${r} -> ${resolved} failed with ${depRes.status}`);
         }
       }
+    }
+  });
+
+  it('joins on the WebRTC channel and recovers the same seat on the signaling connection', { timeout: 12000 }, async () => {
+    const ws = await openWs(`ws://127.0.0.1:${httpPort}/ws`);
+    const peer = new RTCPeerConnection({ iceServers: [], iceUseDefaultStunServer: false });
+    try {
+      const welcome = new Promise((resolve) => {
+        peer.ondatachannel = ({ channel }) => {
+          channel.onmessage = ({ data }) => {
+            const msg = JSON.parse(data);
+            if (msg.type === MSG.WELCOME) resolve(msg);
+          };
+          const join = () => channel.send(JSON.stringify({ type: MSG.CREATE_ROOM, role: 'controller' }));
+          if (channel.readyState === 'open') join();
+          else channel.onopen = join;
+        };
+      });
+      ws.sendJSON({ type: MSG.RTC_REQUEST });
+      const offer = await ws.waitFor((m) => m.type === MSG.RTC_OFFER);
+      await peer.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      await peer.setLocalDescription(await peer.createAnswer());
+      ws.sendJSON({ type: MSG.RTC_ANSWER, sdp: peer.localDescription.sdp });
+      const first = await welcome;
+      ws.sendJSON({ type: MSG.RTC_FALLBACK });
+      const recovered = await ws.waitFor((m) => m.type === MSG.WELCOME);
+      assert.deepEqual(recovered, first);
+      const room = server.roomManager.getRoom(first.roomCode);
+      assert.equal(room.controllers.size, 1);
+      ws.sendJSON({ type: MSG.SELECT_GAME, gameId: 'bowling' });
+      await ws.waitFor((m) => m.type === MSG.ROOM_STATE && m.room.gameId === 'bowling');
+    } finally {
+      ws.close();
+      await peer.close();
+    }
+  });
+
+  it('matches Quick Play by sport, keeps private rooms separate and rejects missing codes', async () => {
+    const clients = await Promise.all(Array.from({ length: 4 }, () => openWs(`ws://127.0.0.1:${httpPort}/ws`)));
+    const [host, first, bowler, second] = clients;
+    const welcome = (client) => client.waitFor((m) => m.type === MSG.WELCOME);
+    try {
+      host.sendJSON({ type: MSG.CREATE_ROOM });
+      const privateRoom = await welcome(host);
+      first.sendJSON({ type: MSG.QUICK_PLAY, gameId: 'tennis' });
+      const waiting = await welcome(first);
+      assert.notEqual(waiting.roomCode, privateRoom.roomCode);
+      bowler.sendJSON({ type: MSG.QUICK_PLAY, gameId: 'bowling' });
+      const bowling = await welcome(bowler);
+      assert.notEqual(waiting.roomCode, bowling.roomCode);
+      second.sendJSON({ type: MSG.QUICK_PLAY, gameId: 'tennis' });
+      const match = await welcome(second);
+      assert.equal(match.roomCode, waiting.roomCode);
+      assert.equal(match.seat, 1);
+      await first.waitFor((m) => m.type === MSG.GAME_STATE && m.state.countdown?.kind === 'start');
+      const bowlRoom = server.roomManager.getRoom(bowling.roomCode);
+      bowlRoom.quickUntil = Date.now() - 1;
+      await bowler.waitFor((m) => m.type === MSG.GAME_STATE && m.state.phase === BOWLING_PHASE.AIMING);
+      assert.equal(bowlRoom.engine.format, 'quick_3');
+      host.sendJSON({ type: MSG.JOIN_ROOM, roomCode: 'ZZZZZZ', createIfMissing: true });
+      await host.waitFor((m) => m.type === MSG.ERROR && /not found/.test(m.message));
+      assert.equal(server.roomManager.getRoom('ZZZZZZ'), null);
+    } finally {
+      clients.forEach((client) => client.close());
     }
   });
 
@@ -437,6 +504,26 @@ describe('Room lifecycle and seat guards (no network)', () => {
     managers.push(m);
     return m;
   }
+
+  it('skips disconnected Quick Play players and resumes their deadline on reconnect', () => {
+    const m = manager();
+    const first = fakeSocket('first');
+    const second = fakeSocket('second');
+    m.quickPlay(first, { gameId: 'tennis' });
+    const room = m.getRoom(first._roomCode);
+    room.handleMessage(first, { type: MSG.SELECT_GAME, gameId: 'bowling' });
+    assert.equal(room.gameId, 'tennis');
+    room.removeClient(first);
+    m.quickPlay(second, { gameId: 'tennis' });
+    assert.notEqual(first._roomCode, second._roomCode);
+    room.quickUntil = Date.now() - 1;
+    room._tick();
+    assert.equal(room.engine.phase, PHASE.LOBBY);
+    room.addController(fakeSocket('reconnected'));
+    room._tick();
+    assert.equal(room.countdown.kind, 'start');
+    assert.equal(room.quickUntil, 0);
+  });
 
   it('drops a room nobody ever joined after the idle TTL', async () => {
     const m = manager({ emptyRoomTtlMs: 30 });

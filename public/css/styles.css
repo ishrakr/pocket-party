@@ -776,7 +776,7 @@ a {
 }
 
 .channel-join { --c: var(--green); --c-deep: #3f9f2e; }
-.channel-tv { --c: var(--gold); --c-deep: #c98f00; }
+.channel-quick { --c: var(--gold); --c-deep: #c98f00; }
 
 .channel::before {
   content: '';
@@ -852,22 +852,16 @@ a.channel:focus-visible {
   align-self: center;
 }
 
-.channel-go {
+.cast-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  gap: 0.75rem;
+}
+.cast-links .link-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  margin-top: auto;
-  padding-top: 1rem;
-  font-weight: 900;
-  color: var(--c-deep);
-}
-
-.channel-go .icon {
-  transition: transform 0.3s var(--ease-bounce);
-}
-
-.channel:hover .channel-go .icon {
-  transform: translateX(5px);
 }
 
 .code-form {
@@ -1840,12 +1834,12 @@ a.channel:focus-visible {
   animation: code-pulse 3s ease-in-out infinite;
 }
 
-.lobby-foot .btn-start {
+.lobby-foot .btn-start .icon {
   animation: start-pulse 2.6s ease-in-out 1.5s infinite;
 }
 
-.lobby-foot .btn-start:hover,
-.lobby-foot .btn-start:active {
+.lobby-foot .btn-start:hover .icon,
+.lobby-foot .btn-start:active .icon {
   animation: none;
 }
 
@@ -2220,7 +2214,7 @@ kbd.is-down {
   .landing .mini-tv,
   .qr-frame,
   .room-code,
-  .lobby-foot .btn-start,
+  .lobby-foot .btn-start .icon,
   .lobby-foot .btn-start::after,
   .lineup-card .lineup-mii .mii,
   .podium-mii .mii { animation: none !important; }

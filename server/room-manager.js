@@ -3,6 +3,7 @@ import {
   MSG,
   PHASE,
   BOWLING_PHASE,
+  BOWLING_FORMATS,
   GAMES,
   GAME_IDS,
   SEAT_DEFS,
@@ -55,6 +56,7 @@ export class GameRoom {
     this.gameId = GAMES.TENNIS.id;
     this.engine = this._createEngine(this.gameId);
     this.countdown = null;
+    this.quickUntil = 0;
     this.goTime = 0;
     this.starting = false;
 
@@ -98,6 +100,7 @@ export class GameRoom {
 
   _tick() {
     const now = Date.now();
+    if (this.quickUntil && this.controllers.size && now >= this.quickUntil) this._startMatch();
     const dt = Math.min((now - this._lastTick) / 1000, 0.05);
     this._lastTick = now;
 
@@ -238,12 +241,7 @@ export class GameRoom {
       this.castState = { active: true, method: 'tv_browser', deviceName: 'TV Screen' };
     }
 
-    ws.sendJSON({
-      type: MSG.WELCOME,
-      role: 'display',
-      roomCode: this.code,
-      clientId: ws.id
-    });
+    this.welcome(ws);
     this.broadcastRoomState();
     this.broadcastGameState();
   }
@@ -285,18 +283,27 @@ export class GameRoom {
 
     this._seatController(record);
 
-    ws.sendJSON({
-      type: MSG.WELCOME,
-      role: 'controller',
-      roomCode: this.code,
-      clientId: ws.id,
-      seat,
-      isHost: this.hostClientId === ws.id
-    });
+    this.welcome(ws);
 
+    if (this.quickUntil && this.controllers.size === 2) {
+      this._startMatch();
+      return true;
+    }
     this.broadcastRoomState();
     this.broadcastGameState();
     return true;
+  }
+
+  welcome(ws) {
+    const ctrl = this.controllers.get(ws.id);
+    ws.sendJSON({
+      type: MSG.WELCOME,
+      role: ws._role,
+      roomCode: this.code,
+      clientId: ws.id,
+      seat: ctrl?.seat,
+      isHost: this.hostClientId === ws.id
+    });
   }
 
   // Seats a new phone may take right now. While a match is live the lineup is
@@ -404,6 +411,7 @@ export class GameRoom {
   handleMessage(ws, msg) {
     if (!isPlainObject(msg) || typeof msg.type !== 'string') return;
     if (this.countdown && PLAY_INPUTS.has(msg.type)) return;
+    if (this.quickUntil && (!this.controllers.size || [MSG.SELECT_GAME, MSG.SELECT_SEAT, MSG.UPDATE_CONFIG, MSG.REMATCH].includes(msg.type))) return;
     const ctrl = this.controllers.get(ws.id);
 
     switch (msg.type) {
@@ -423,11 +431,10 @@ export class GameRoom {
       case MSG.REMATCH:
         // Only from the lobby or results screen: a stray tap must not reset a live match
         if (this.engine.phase !== PHASE.LOBBY && this.engine.phase !== PHASE.MATCH_OVER) break;
-        this.engine.startMatch();
-        this.broadcastRoomState();
-        this.broadcastGameState();
+        this._startMatch();
         break;
       case MSG.RETURN_LOBBY:
+        if (this.quickUntil) return;
         this.countdown = null;
         this.engine.returnToLobby();
         this.broadcastRoomState();
@@ -466,6 +473,13 @@ export class GameRoom {
     }
   }
 
+  _startMatch() {
+    this.quickUntil = 0;
+    this.engine.startMatch();
+    this.broadcastRoomState();
+    this.broadcastGameState();
+  }
+
   getRoomState() {
     const seats = SEAT_DEFS.map((def) => {
       const ctrl = this._findControllerBySeat(def.seat);
@@ -496,6 +510,7 @@ export class GameRoom {
       difficulty: this.engine.difficulty,
       displayCount: this.displays.size,
       playerCount: this.controllers.size,
+      quickPlay: Boolean(this.quickUntil && this.controllers.size),
       hostClientId: this.hostClientId,
       castState: this.castState,
       seats
@@ -511,16 +526,17 @@ export class GameRoom {
     state.countdown = this.countdown;
     state.goTime = state.phase === PHASE.SERVE_READY || state.phase === BOWLING_PHASE.AIMING ? this.goTime : 0;
     state.playbackRate = this._playbackRate();
+    if (this.quickUntil && this.controllers.size) state.searchSeconds = Math.ceil(Math.max(0, this.quickUntil - Date.now()) / 1000);
     this._broadcastAll({ type: MSG.GAME_STATE, state });
   }
 
   _broadcastAll(payload) {
     const text = JSON.stringify(payload);
     for (const d of this.displays) {
-      d.send(text);
+      d.send(text, payload.type === MSG.GAME_STATE);
     }
     for (const c of this.controllers.values()) {
-      c.ws.send(text);
+      c.ws.send(text, payload.type === MSG.GAME_STATE);
     }
   }
 
@@ -578,7 +594,36 @@ export class RoomManager {
     return this.createRoom(code);
   }
 
+  quickPlay(ws, msg) {
+    if (!GAME_IDS.includes(msg.gameId)) {
+      ws.sendJSON({ type: MSG.ERROR, message: 'Choose tennis or bowling.' });
+      return;
+    }
+    const now = Date.now();
+    let room;
+    for (const pending of this.rooms.values()) {
+      if (pending.quickUntil > now && pending.gameId === msg.gameId && pending.controllers.size === 1) {
+        room = pending;
+        break;
+      }
+    }
+    if (!room) {
+      room = this.createRoom();
+      room.selectGame(msg.gameId);
+      if (msg.gameId === GAMES.BOWLING.id) room.updateConfig({ format: BOWLING_FORMATS.QUICK_3.id });
+      room.quickUntil = now + 15000;
+    }
+    room.addController(ws, { ...msg, preferredSeat: undefined });
+  }
+
   handleConnection(ws) {
+    ws.on('resync', () => {
+      const room = this.getRoom(ws._roomCode);
+      if (!room) return;
+      room.welcome(ws);
+      room.broadcastRoomState();
+      room.broadcastGameState();
+    });
     ws.on('message', (raw) => {
       let msg;
       try {
@@ -593,9 +638,14 @@ export class RoomManager {
         return;
       }
 
+      if (msg.type === MSG.QUICK_PLAY) {
+        if (!ws._roomCode) this.quickPlay(ws, msg);
+        return;
+      }
+
       if (msg.type === MSG.CREATE_ROOM) {
         this._detachClient(ws);
-        const room = this.createRoom(msg.roomCode);
+        const room = this.createRoom(typeof msg.roomCode === 'string' ? msg.roomCode : null);
         if (msg.role === 'display') {
           room.addDisplay(ws, msg);
         } else {
@@ -606,11 +656,12 @@ export class RoomManager {
 
       if (msg.type === MSG.JOIN_ROOM) {
         this._detachClient(ws);
-        const code = String(msg.roomCode || '').toUpperCase().trim();
-        let room = this.getRoom(code);
-        if (!room && msg.createIfMissing) {
-          room = this.createRoom(code || null);
+        const code = typeof msg.roomCode === 'string' ? msg.roomCode.toUpperCase().trim() : '';
+        if (!/^[A-Z0-9]{4,6}$/.test(code)) {
+          ws.sendJSON({ type: MSG.ERROR, message: 'Room not found. Check the code.' });
+          return;
         }
+        const room = this.getRoom(code);
         if (!room) {
           ws.sendJSON({ type: MSG.ERROR, message: `Room "${code}" not found. Check the TV code!` });
           return;
@@ -624,6 +675,8 @@ export class RoomManager {
       }
 
       if (msg.type === MSG.LEAVE_ROOM) {
+        const room = this.getRoom(ws._roomCode);
+        if (room?.quickUntil && room.controllers.has(ws.id)) room.quickUntil = 0;
         this._detachClient(ws);
         return;
       }
